@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,12 +49,12 @@ class DealEvidence {
     private static final String ENDED = "ENDED";
     private static final Set<String> STOCK_SOURCES = Set.of("fmkorea", "arca", "quasarzone");
     private static final Set<String> STOCK_MARKETS = Set.of("11번가", "11st", "롯데on", "롯데온", "컬리", "마켓컬리");
-    private static final Map<String, URI> IMAGE_ROOTS = Map.of(
-            "arca", URI.create("https://ac.arca.live/"),
-            "fmkorea", URI.create("https://image.fmkorea.com/files/attach/"),
-            "quasarzone", URI.create("https://img2.quasarzone.com/qb_saleinfo/"),
-            "ruliweb", URI.create("https://i2.ruliweb.com/ori/"),
-            "clien", URI.create("https://edgio.clien.net/F01/"));
+    private static final Map<String, List<String>> IMAGE_ROOTS = Map.of(
+            "arca", List.of("https://ac.arca.live/"),
+            "fmkorea", List.of("https://image.fmkorea.com/files/attach/"),
+            "quasarzone", List.of("https://img2.quasarzone.com/qb_saleinfo/", "https://img2.quasarzone.com/editor/"),
+            "ruliweb", List.of("https://i1.ruliweb.com/ori/", "https://i2.ruliweb.com/ori/", "https://i3.ruliweb.com/ori/"),
+            "clien", List.of("https://edgio.clien.net/F01/"));
     private static final Reactions NO_REACTIONS = new Reactions(0, 0, 0, 0, 0, 0, false);
 
     private static final Pattern JSON_LD = Pattern.compile(
@@ -66,6 +67,8 @@ class DealEvidence {
     private static final Pattern OG_IMAGE = Pattern.compile(
             "<meta\\b(?=[^>]*\\sproperty\\s*=\\s*[\"']og:image[\"'])"
                     + "[^>]*?\\scontent\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IMG_SRC = Pattern.compile(
+            "<img\\b[^>]*?\\ssrc\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')", Pattern.CASE_INSENSITIVE);
     private static final Pattern IMAGE_PATH = Pattern.compile(
             "/[a-z0-9_/-]+(?:\\.[a-z0-9_-]+)*\\.(?:avif|gif|jpe?g|png|webp)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ENDED_TITLE = Pattern.compile(
@@ -479,26 +482,44 @@ class DealEvidence {
     }
 
     static String imageSources() {
-        return String.join(" ", IMAGE_ROOTS.values().stream().map(URI::toString).sorted().toList());
+        return String.join(" ", IMAGE_ROOTS.values().stream().flatMap(List::stream).sorted().toList());
     }
 
     private static String articleImage(String source, URI article, String html) {
-        var root = IMAGE_ROOTS.get(source);
-        if (root == null) return null;
+        var roots = IMAGE_ROOTS.get(source);
+        if (roots == null) return null;
         var images = OG_IMAGE.matcher(html);
         while (images.find()) {
-            var value = images.group(1) == null ? images.group(2) : images.group(1);
-            try {
-                var image = article.resolve(HtmlUtils.htmlUnescape(value).strip());
-                var path = image.getRawPath();
-                if (root.getScheme().equals(image.getScheme()) && root.getHost().equals(image.getHost())
-                        && image.getUserInfo() == null && image.getPort() == -1 && path != null
-                        && path.startsWith(root.getRawPath()) && IMAGE_PATH.matcher(path).matches()) return image.toString();
-            } catch (IllegalArgumentException invalid) {
-                // The next metadata URL may still be valid.
+            var image = imageAddress(article, images);
+            if (image == null) continue;
+            var path = image.getRawPath();
+            var url = image.toString();
+            if (path != null && IMAGE_PATH.matcher(path).matches() && roots.stream().anyMatch(url::startsWith)) {
+                return source.equals("clien") ? clienThumbnail(article, image, html) : url;
             }
         }
         return null;
+    }
+
+    private static String clienThumbnail(URI article, URI image, String html) {
+        if (image.getRawQuery() == null) {
+            var scaledPrefix = image.getScheme() + "://" + image.getRawAuthority() + image.getRawPath() + "?scale=";
+            var images = IMG_SRC.matcher(html);
+            while (images.find()) {
+                var published = imageAddress(article, images);
+                if (published != null && published.toString().startsWith(scaledPrefix)) return published.toString();
+            }
+        }
+        return image.toString();
+    }
+
+    private static URI imageAddress(URI article, Matcher tag) {
+        var value = tag.group(1) == null ? tag.group(2) : tag.group(1);
+        try {
+            return article.resolve(HtmlUtils.htmlUnescape(value).strip());
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
     }
 
     static Reactions reactions(List<String> comments) {

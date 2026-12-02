@@ -170,6 +170,38 @@ class DealInsightsTests {
     }
 
     @Test
+    void readsThumbnailsFromThePublishedRuliwebAndQuasarzoneImagePaths() {
+        var meta = "<meta property=\"og:image\" content=\"%s\">";
+        var ruliweb = URI.create("https://bbs.ruliweb.com/market/board/1020/read/109546");
+        for (var host : List.of("i1.ruliweb.com", "i2.ruliweb.com", "i3.ruliweb.com")) {
+            var image = "https://" + host + "/ori/26/12/02/photo.webp";
+            assertEquals(image, DealEvidence.article(mapper, "ruliweb", ruliweb, meta.formatted(image)).imageUrl());
+        }
+        var quasarImage = "https://img2.quasarzone.com/editor/2026/12/02/photo.webp";
+        assertEquals(quasarImage, DealEvidence.article(mapper, "quasarzone", QUASARZONE,
+                meta.formatted(quasarImage)).imageUrl());
+        assertNull(DealEvidence.article(mapper, "quasarzone", QUASARZONE,
+                meta.formatted("https://img2.quasarzone.com/store/shop.webp")).imageUrl());
+        assertNull(DealEvidence.article(mapper, "ruliweb", ruliweb,
+                meta.formatted("https://i1.ruliweb.com.example.test/ori/26/12/02/photo.webp")).imageUrl());
+    }
+
+    @Test
+    void usesClienResizedImageOnlyWhenItMatchesTheOriginalPreview() {
+        var clien = URI.create("https://www.clien.net/service/board/jirum/19301301");
+        var source = "https://edgio.clien.net/F01/2026/12/19301301/product.jpeg";
+        var html = """
+                <meta property="og:image" content="%s">
+                <img src="https://edgio.clien.net/F01/2026/12/19301301/unrelated.jpeg?scale=width:600">
+                <img src="%s?scale=width:600&amp;quality=80">
+                """.formatted(source, source);
+        assertEquals(source + "?scale=width:600&quality=80",
+                DealEvidence.article(mapper, "clien", clien, html).imageUrl());
+        assertEquals(source, DealEvidence.article(mapper, "clien", clien,
+                html.replace(source + "?scale=width:600&amp;quality=80", "https://example.test/product.jpeg")).imageUrl());
+    }
+
+    @Test
     void hidesConfirmedRetailPriceIncreasesAndReopensWhenTheDiscountReturns() {
         var post = post("71", "테스트 이어폰", "110000원", "무료", TIME);
         var coupon = post("72", "다른 조건 이어폰", "110000원", "무료", TIME);

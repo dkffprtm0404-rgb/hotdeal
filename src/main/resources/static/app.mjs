@@ -422,12 +422,15 @@ function dealRow(deal) {
   renderDealOffers(row, deal.posts, post);
   renderDealInsights(row, post, deal.posts.find(hasGoodReactions));
   const thumbnail = row.querySelector('.deal-thumbnail');
-  const imageFor = item => snapshot.evidence?.[item.id]?.imageUrl;
-  const imageUrl = imageFor(post) ?? deal.posts.map(imageFor).find(Boolean);
-  if (imageUrl) {
-    thumbnail.addEventListener('error', () => { thumbnail.hidden = true; }, { once: true });
-    thumbnail.hidden = false;
-    thumbnail.src = imageUrl;
+  const images = [...new Set([post, ...deal.posts].map(item => snapshot.evidence?.[item.id]?.imageUrl).filter(Boolean))];
+  if (images.length) {
+    const loadNext = () => {
+      const url = images.shift();
+      thumbnail.hidden = !url;
+      if (url) thumbnail.src = url;
+    };
+    thumbnail.addEventListener('error', loadNext);
+    loadNext();
   }
   return row;
 }

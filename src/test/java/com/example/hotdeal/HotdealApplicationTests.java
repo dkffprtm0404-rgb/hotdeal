@@ -53,7 +53,8 @@ class HotdealApplicationTests {
                     .filter(directive -> directive.startsWith("img-src ")).findFirst().orElseThrow()
                     .substring("img-src ".length());
             assertEquals(Set.of("'self'", "https://ac.arca.live/", "https://image.fmkorea.com/files/attach/",
-                    "https://img2.quasarzone.com/qb_saleinfo/", "https://i2.ruliweb.com/ori/",
+                    "https://img2.quasarzone.com/qb_saleinfo/", "https://img2.quasarzone.com/editor/",
+                    "https://i1.ruliweb.com/ori/", "https://i2.ruliweb.com/ori/", "https://i3.ruliweb.com/ori/",
                     "https://edgio.clien.net/F01/"), Set.of(imageSources.split(" ")));
             assertTrue(policy.contains("default-src 'self';"));
 
