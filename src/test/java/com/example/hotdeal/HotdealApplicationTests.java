@@ -1,11 +1,15 @@
 package com.example.hotdeal;
 
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -15,10 +19,11 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "hotdeal.auto-refresh=false")
+        properties = {"hotdeal.auto-refresh=false", "hotdeal.public-host=radar.example.test"})
 class HotdealApplicationTests {
 
     @TempDir
@@ -43,6 +48,14 @@ class HotdealApplicationTests {
             assertTrue(page.body().contains("반응 좋은 딜"));
             assertTrue(page.body().contains("생활잡화 숨기기"));
             assertTrue(page.body().contains("상태·댓글 확인"));
+            var policy = page.headers().firstValue("Content-Security-Policy").orElseThrow();
+            var imageSources = Arrays.stream(policy.split(";")).map(String::strip)
+                    .filter(directive -> directive.startsWith("img-src ")).findFirst().orElseThrow()
+                    .substring("img-src ".length());
+            assertEquals(Set.of("'self'", "https://ac.arca.live/", "https://image.fmkorea.com/files/attach/",
+                    "https://img2.quasarzone.com/qb_saleinfo/", "https://i2.ruliweb.com/ori/",
+                    "https://edgio.clien.net/F01/"), Set.of(imageSources.split(" ")));
+            assertTrue(policy.contains("default-src 'self';"));
 
             var browserModule = client.send(request("/app.mjs").GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, browserModule.statusCode());
@@ -70,6 +83,55 @@ class HotdealApplicationTests {
                     .POST(HttpRequest.BodyPublishers.noBody()).build();
             assertEquals(404, client.send(unknownPost, HttpResponse.BodyHandlers.ofString()).statusCode());
         }
+    }
+
+    @Test
+    void allowsPublicBrowsingOnTheConfiguredHostAndKeepsLocalSettingsPrivate() throws Exception {
+        var publicHost = "radar.example.test";
+        var forwarded = "X-Forwarded-Host: " + publicHost + "\r\nX-Forwarded-Proto: https\r\n";
+        var homepage = exchange("GET", "/", publicHost, forwarded);
+        assertEquals(200, status(homepage));
+        assertTrue(homepage.contains("data-public-view=\"true\""));
+        assertFalse(homepage.contains("id=\"keyword-form\""));
+        assertFalse(homepage.contains("id=\"refresh\""));
+        assertFalse(homepage.contains("class=\"deal-check\""));
+        for (var path : Set.of("/app.mjs", "/alerts.mjs", "/styles.css")) {
+            assertEquals(200, status(exchange("GET", path, publicHost, forwarded)));
+        }
+
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            var keyword = request("/api/keywords").header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"action":"add","label":"로컬 조회 테스트"}
+                            """)).build();
+            assertEquals(200, client.send(keyword, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+        var publicFeed = exchange("GET", "/api/deals?view=latest", publicHost, forwarded);
+        assertEquals(200, status(publicFeed));
+        assertTrue(publicFeed.contains("\"browseDeals\""));
+        assertFalse(publicFeed.contains("로컬 조회 테스트"));
+        assertTrue(exchange("GET", "/api/deals", "127.0.0.1", "").contains("로컬 조회 테스트"));
+
+        for (var path : Set.of("/api/refresh", "/api/keywords", "/api/deals/arca:999/check")) {
+            assertEquals(403, status(exchange("POST", path, publicHost, forwarded)));
+        }
+        assertEquals(403, status(exchange("GET", "/api/deals", "unknown.example.test", "")));
+        assertEquals(403, status(exchange("GET", "/api/deals", "localhost", forwarded)));
+        assertEquals(403, status(exchange("GET", "/api/keywords", publicHost, forwarded)));
+    }
+
+    private String exchange(String method, String path, String host, String headers) throws Exception {
+        try (var socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(4_000);
+            var request = method + " " + path + " HTTP/1.0\r\nHost: " + host
+                    + "\r\nConnection: close\r\nContent-Length: 0\r\n" + headers + "\r\n";
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static int status(String response) {
+        return Integer.parseInt(response.split(" ", 3)[1]);
     }
 
     private HttpRequest.Builder request(String path) {

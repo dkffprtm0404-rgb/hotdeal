@@ -8,9 +8,11 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -35,7 +37,8 @@ class HotdealController {
     }
 
     @GetMapping("/")
-    String index() {
+    String index(Model model, @RequestAttribute(name = LoopbackFilter.PUBLIC_VIEW, required = false) Boolean publicView) {
+        model.addAttribute("publicView", Boolean.TRUE.equals(publicView));
         return "index";
     }
 
@@ -45,10 +48,15 @@ class HotdealController {
 
     @GetMapping("/api/deals")
     @ResponseBody
-    Dashboard deals() {
+    Dashboard deals(@RequestAttribute(name = LoopbackFilter.PUBLIC_VIEW, required = false) Boolean publicView) {
+        return dashboard(Boolean.TRUE.equals(publicView));
+    }
+
+    private Dashboard dashboard(boolean publicView) {
         var status = radar.status();
         return new Dashboard(status.deals(), status.browseDeals(), status.checkedAt(), status.error(), status.cacheError(),
-                status.checking(), status.nextCheckAt(), status.nextManualAt(), keywords.view(),
+                status.checking(), status.nextCheckAt(), publicView ? null : status.nextManualAt(),
+                publicView ? new KeywordService.Settings(0, List.of()) : keywords.view(),
                 prices.view(status.deals()), evidence.view(status.deals()));
     }
 
@@ -65,7 +73,7 @@ class HotdealController {
     @ResponseBody
     Dashboard refresh() {
         radar.refresh(true);
-        return deals();
+        return dashboard(false);
     }
 
     @PostMapping(value = "/api/keywords", consumes = "application/json")

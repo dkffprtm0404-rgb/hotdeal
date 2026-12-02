@@ -1,5 +1,6 @@
 package com.example.hotdeal;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,6 +22,8 @@ final class MerchantStock {
             "(?:utm_[a-z_]+|tracking(?:cd)?|collectioncode|trtypecd|trctgrno|trno|napm|ref)");
     private static final Pattern KURLY_PAGE_DATA = Pattern.compile(
             "<script\\b[^>]*\\bid=\"__NEXT_DATA__\"[^>]*>(.*?)</script\\s*>", Pattern.DOTALL);
+    private static final Pattern MONEY = Pattern.compile("\\d{1,12}(?:\\.\\d{1,4})?");
+    private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
 
     private enum Store {
         ELEVEN_ST("11번가", "www.11st.co.kr", "/products/(\\d{1,24})(?:/share)?/?", "/products/"),
@@ -45,6 +48,9 @@ final class MerchantStock {
             return URI.create("https://" + store.host + store.prefix + code);
         }
     }
+
+    record Price(String currency, BigDecimal amount) {}
+    record Listing(String stock, Price price) {}
 
     private MerchantStock() {}
 
@@ -73,11 +79,12 @@ final class MerchantStock {
         return products.size() == 1 ? products.iterator().next().address() : null;
     }
 
-    static String read(JsonMapper mapper, URI address, List<JsonNode> nodes, String html) {
+    static Listing read(JsonMapper mapper, URI address, List<JsonNode> nodes, String html) {
         var expected = parse(address.toString());
-        if (expected == null) return UNKNOWN;
+        if (expected == null) return new Listing(UNKNOWN, null);
 
         var states = new HashSet<String>();
+        var prices = new HashSet<Price>();
         for (var node : nodes) {
             if (!node.path("@type").asText().equals("Product")) continue;
             for (var offer : offers(node.path("offers"))) {
@@ -89,17 +96,42 @@ final class MerchantStock {
                     var status = availability(offer);
                     states.add(status.equals(IN_STOCK) && offer.path("offerCount").asInt(0) != 1 ? CHECK_OPTIONS : status);
                 }
+                prices.add(price(offer, type, expected.store()));
             }
         }
-        var structured = states.size() == 1 ? states.iterator().next() : UNKNOWN;
-        if (expected.store() != Store.KURLY || states.size() > 1) return structured;
+        var stock = states.size() == 1 ? states.iterator().next() : UNKNOWN;
+        if (expected.store() == Store.KURLY && states.size() <= 1) {
+            stock = reconcileKurlyStock(stock, kurlyOptions(mapper, expected, html));
+        }
+        var price = stock.equals(IN_STOCK) && prices.size() == 1 ? prices.iterator().next() : null;
+        return new Listing(stock, price);
+    }
 
-        var page = kurlyOptions(mapper, expected, html);
+    private static String reconcileKurlyStock(String structured, String page) {
         if (page == null) return structured;
         if (page.equals(UNKNOWN)) return UNKNOWN;
         if (structured.equals(UNKNOWN) || structured.equals(page)) return page;
         if (structured.equals(CHECK_OPTIONS) && !page.equals(OUT_OF_STOCK)) return page;
         return UNKNOWN;
+    }
+
+    private static Price price(JsonNode offer, String type, Store store) {
+        if (!availability(offer).equals(IN_STOCK)) return null;
+        var currency = offer.path("priceCurrency").asText();
+        if (!CURRENCY.matcher(currency).matches()) return null;
+        if (type.equals("Offer")) {
+            var amount = amount(offer.path("price").asText());
+            return amount == null ? null : new Price(currency, amount);
+        }
+        if (!type.equals("AggregateOffer") || store != Store.KURLY || offer.path("offerCount").asInt(0) != 1) return null;
+        var low = amount(offer.path("lowPrice").asText());
+        return low != null && low.equals(amount(offer.path("highPrice").asText())) ? new Price(currency, low) : null;
+    }
+
+    private static BigDecimal amount(String value) {
+        if (!MONEY.matcher(value).matches()) return null;
+        var amount = new BigDecimal(value).stripTrailingZeros();
+        return amount.signum() > 0 ? amount : null;
     }
 
     private static String kurlyOptions(JsonMapper mapper, Product expected, String html) {

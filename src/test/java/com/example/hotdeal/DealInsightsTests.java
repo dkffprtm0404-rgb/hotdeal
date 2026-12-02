@@ -112,6 +112,139 @@ class DealInsightsTests {
     }
 
     @Test
+    void hidesDateOnlyDealsFromTheNextMidnightInSeoulWithoutReadingThePage() {
+        var post = post("70", "내일까지 냉동 고기 특가", "19000원", "무료", TIME);
+        var groups = DealGroups.combine(List.of(post));
+        var clock = new TestClock();
+        var evidence = new DealEvidence(null, mapper, clock, false, (uri, limit, accept) -> {
+            throw new AssertionError("The deadline in the feed title should not need a page request");
+        });
+
+        var initial = evidence.view(groups).get(post.id());
+        assertEquals(Instant.parse("2026-12-01T15:00:00Z"), initial.expiresAt());
+        assertFalse(initial.saleExpired());
+        assertNull(initial.checkedAt());
+
+        clock.advance(34 * 60 - 1);
+        assertFalse(evidence.view(groups).get(post.id()).saleExpired());
+        clock.advance(1);
+        assertTrue(evidence.view(groups).get(post.id()).saleExpired());
+    }
+
+    @Test
+    void readsExplicitCutoffsAndSkipsDeliveryDates() {
+        assertEquals(Instant.parse("2026-12-01T04:30:00Z"),
+                DealDeadline.fromTitle("12/01 오후 1시 30분까지 특가", TIME));
+        assertEquals(Instant.parse("2026-12-01T11:00:00Z"),
+                DealDeadline.fromBody("할인 종료: 12/1 20:00", TIME));
+        assertEquals(Instant.parse("2026-12-31T15:00:00Z"),
+                DealDeadline.fromTitle("1/1 00:00 마감", Instant.parse("2026-12-31T06:00:00Z")));
+        assertNull(DealDeadline.fromTitle("내일까지 배송되는 행사", TIME));
+        assertNull(DealDeadline.fromTitle("특가 상품 내일까지 무료배송", TIME));
+        assertNull(DealDeadline.fromTitle("반품 기한: 내일까지", TIME));
+        assertNull(DealDeadline.fromTitle("12/32까지 세일", TIME));
+        assertNull(DealDeadline.fromBody("할인 기간: 11/30~12/1", TIME));
+        assertNull(DealDeadline.fromBody("내일까지 주문 시 출고", TIME));
+    }
+
+    @Test
+    void usesOriginalArticleBodyAndOnlyPublicProductImagesFromTheSource() {
+        var articleUri = URI.create("https://arca.live/b/hotdeal/70");
+        var article = DealEvidence.article(mapper, "arca", articleUri, """
+                <meta property="og:image" content="https://unrelated.test/picture.jpg">
+                <meta property="og:image" content="https://ac.arca.live/board/logo.svg">
+                <meta content='//ac.arca.live/20261201sac/kimchi.jpg?sig=abc&amp;expires=123' property='og:image'>
+                <div class="fr-view article-content">
+                  <div><p>할인 기간: 내일 20:00까지<br>배송: 모레까지</p></div>
+                </div>
+                <div class="message"><div class="text">할인 기간: 오늘까지</div></div>
+                """, TIME);
+        assertEquals(Instant.parse("2026-12-01T11:00:00Z"), article.expiresAt());
+        assertEquals("https://ac.arca.live/20261201sac/kimchi.jpg?sig=abc&expires=123", article.imageUrl());
+        var spoofed = DealEvidence.article(mapper, "arca", articleUri, """
+                <meta property="og:image" content="https://ac.arca.live@unrelated.test/item.jpg">
+                <meta property="og:image" content="http://ac.arca.live/item.jpg">
+                <meta property="og:image" content="https://ac.arca.live/20261201sac/item.html">
+                """);
+        assertNull(spoofed.imageUrl());
+    }
+
+    @Test
+    void hidesConfirmedRetailPriceIncreasesAndReopensWhenTheDiscountReturns() {
+        var post = post("71", "테스트 이어폰", "110000원", "무료", TIME);
+        var coupon = post("72", "다른 조건 이어폰", "110000원", "무료", TIME);
+        var groups = DealGroups.combine(List.of(post, coupon));
+        var clock = new TestClock();
+        var shopPrice = new AtomicReference<>("115000");
+        var evidence = new DealEvidence(null, mapper, clock, false, (uri, limit, accept) -> {
+            if (uri.equals(PRODUCT)) {
+                var amount = shopPrice.get();
+                return amount == null ? new PublicPage.Response(403, "", null, null) : ok("""
+                        <script type="application/ld+json">
+                        {"@type":"Product","offers":{"@type":"Offer","url":"%s",
+                            "priceCurrency":"KRW","price":"%s","availability":"https://schema.org/InStock"}}
+                        </script>
+                        """.formatted(PRODUCT, amount));
+            }
+            return ok("""
+                    <table class="article-options"><tr><td class="displayName"><span>링크</span></td>
+                      <td><a href="%s">%s</a></td></tr></table>
+                    <div class="fr-view article-content">%s</div>
+                    """.formatted(PRODUCT, PRODUCT, uri.toString().equals(coupon.url()) ? "쿠폰 적용 가격" : ""));
+        });
+
+        evidence.scanStock(groups);
+        assertNull(evidence.view(groups).get(post.id()).increasedPrice());
+
+        shopPrice.set("110000");
+        clock.advance(10);
+        evidence.scanStock(groups);
+        assertNull(evidence.view(groups).get(post.id()).increasedPrice());
+
+        shopPrice.set("135000");
+        clock.advance(10);
+        evidence.scanStock(groups);
+        assertEquals("135000", evidence.view(groups).get(post.id()).increasedPrice().amount().toPlainString());
+        assertNull(evidence.view(groups).get(coupon.id()).increasedPrice());
+
+        shopPrice.set(null);
+        clock.advance(30);
+        evidence.scanStock(groups);
+        assertNotNull(evidence.view(groups).get(post.id()).increasedPrice());
+
+        shopPrice.set("109000");
+        clock.advance(10);
+        evidence.scanStock(groups);
+        assertNull(evidence.view(groups).get(post.id()).increasedPrice());
+    }
+
+    @Test
+    void acceptsOnlyUnambiguousPricesFromTheExactRetailOffer() {
+        var offer = """
+                {"@type":"Offer","url":"%s","priceCurrency":"KRW","price":"%s","availability":"https://schema.org/InStock"}
+                """;
+        var html = """
+                <script type="application/ld+json">
+                {"@type":"Product","offers":[%s]}
+                </script>
+                """;
+        var matching = offer.formatted(PRODUCT, "10000");
+        var unrelated = offer.formatted(PRODUCT.toString().replace("987", "988"), "8000");
+        var option = offer.formatted(PRODUCT, "12000");
+        assertEquals("10000", DealEvidence.merchantListing(mapper, PRODUCT, html.formatted(matching + "," + unrelated))
+                .price().amount().toPlainString());
+        assertNull(DealEvidence.merchantListing(mapper, PRODUCT, html.formatted(matching + "," + option)).price());
+
+        var kurly = URI.create("https://www.kurly.com/goods/123");
+        var aggregate = """
+                {"@type":"AggregateOffer","url":"%s","priceCurrency":"KRW","offerCount":%d,
+                    "lowPrice":12000,"highPrice":%d,"availability":"https://schema.org/InStock"}
+                """;
+        assertNull(DealEvidence.merchantListing(mapper, kurly, html.formatted(aggregate.formatted(kurly, 2, 14000))).price());
+        assertNotNull(DealEvidence.merchantListing(mapper, kurly, html.formatted(aggregate.formatted(kurly, 1, 12000))).price());
+    }
+
+    @Test
     void checksStockInBackgroundAndKeepsOnlyFreshEvidence() {
         var first = post("10", "갤럭시 버즈4 프로 블랙", "110000원", "무료", TIME);
         var copy = post("11", "SM-R640 Black", "110000원", "무료", TIME);

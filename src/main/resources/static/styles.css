@@ -114,6 +114,7 @@ h1, h2, p { margin: 0; }
 .banner { margin-bottom: 16px; padding: 11px 15px; background: #fff6e9; color: #744715; border: 1px solid #eddbbc; border-radius: 10px; font-size: .9rem; }
 
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(278px, 315px); gap: 20px; align-items: start; }
+[data-public-view="true"] .columns { grid-template-columns: minmax(0, 1fr); }
 .panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .panel h2 { font-size: 1.16rem; line-height: 1.4; letter-spacing: -.04em; }
 .feed-controls { padding: 20px 22px 15px; border-bottom: 1px solid var(--soft-line); }
@@ -201,6 +202,14 @@ h1, h2, p { margin: 0; }
 .deal-offers ul, .deal-archive ul { margin: 3px 0 0; padding-left: 0; list-style: none; }
 .deal-offers li, .deal-archive li { margin-top: 2px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .deal-offers li span { display: block; color: var(--muted); }
+.deal-thumbnail:not([hidden]) {
+  display: block;
+  width: min(100%, 180px);
+  height: 112px;
+  margin-top: 8px;
+  object-fit: contain;
+  object-position: left center;
+}
 .deal-insights { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; margin-top: 5px; }
 .deal-history, .deal-evidence { margin: 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 .deal-history[data-position="LOWER"], .deal-history[data-position="MATCH"] { color: var(--green); }

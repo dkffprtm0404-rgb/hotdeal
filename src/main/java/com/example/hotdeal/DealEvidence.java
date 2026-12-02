@@ -1,6 +1,7 @@
 package com.example.hotdeal;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
@@ -47,6 +48,12 @@ class DealEvidence {
     private static final String ENDED = "ENDED";
     private static final Set<String> STOCK_SOURCES = Set.of("fmkorea", "arca", "quasarzone");
     private static final Set<String> STOCK_MARKETS = Set.of("11번가", "11st", "롯데on", "롯데온", "컬리", "마켓컬리");
+    private static final Map<String, URI> IMAGE_ROOTS = Map.of(
+            "arca", URI.create("https://ac.arca.live/"),
+            "fmkorea", URI.create("https://image.fmkorea.com/files/attach/"),
+            "quasarzone", URI.create("https://img2.quasarzone.com/qb_saleinfo/"),
+            "ruliweb", URI.create("https://i2.ruliweb.com/ori/"),
+            "clien", URI.create("https://edgio.clien.net/F01/"));
     private static final Reactions NO_REACTIONS = new Reactions(0, 0, 0, 0, 0, 0, false);
 
     private static final Pattern JSON_LD = Pattern.compile(
@@ -56,6 +63,11 @@ class DealEvidence {
             "<h1\\b[^>]*class=\"v2-view-head__title[^\"]*\"[^>]*>\\s*<span\\b[^>]*class=\"label[^\"]*\"[^>]*>\\s*([^<]+)");
     private static final Pattern OG_TITLE = Pattern.compile(
             "<meta\\b[^>]*property=\"og:title\"\\s+content=\"([^\"]*)\"");
+    private static final Pattern OG_IMAGE = Pattern.compile(
+            "<meta\\b(?=[^>]*\\sproperty\\s*=\\s*[\"']og:image[\"'])"
+                    + "[^>]*?\\scontent\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IMAGE_PATH = Pattern.compile(
+            "/[a-z0-9_/-]+(?:\\.[a-z0-9_-]+)*\\.(?:avif|gif|jpe?g|png|webp)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ENDED_TITLE = Pattern.compile(
             "^(?:\\[(?:품절|종료|마감|판매\\s*종료)\\]|(?:품절|판매\\s*종료)\\s*:)|(?:\\[(?:품절|종료|마감|판매\\s*종료)\\]|\\((?:품절|종료|마감|판매\\s*종료)\\))$");
     private static final Pattern WHATDEAL_STATE = Pattern.compile(
@@ -74,6 +86,12 @@ class DealEvidence {
                     + "\\s*<td\\b[^>]*>(.*?)</td>", Pattern.DOTALL);
     private static final Pattern FMKOREA_OPTIONS = Pattern.compile(
             "<table\\b[^>]*class=\"hotdeal_table\"[^>]*>(.*?)</table>", Pattern.DOTALL);
+    private static final Pattern ARCA_BODY = Pattern.compile(
+            "<div\\b[^>]*class=\"[^\"]*\\barticle-content\\b[^\"]*\"[^>]*>");
+    private static final Pattern FMKOREA_BODY = Pattern.compile(
+            "<div\\b[^>]*class=\"document_(\\d+)_\\d+\\s+xe_content[^\"]*\"[^>]*>");
+    private static final Pattern DIV_TAG = Pattern.compile("</?div\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LINE_BREAK = Pattern.compile("<br\\b[^>]*>|</(?:div|p|li)\\s*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern ANCHOR = Pattern.compile("<a\\b([^>]*)>(.*?)</a>", Pattern.DOTALL);
     private static final Pattern HREF = Pattern.compile("\\bhref\\s*=\\s*\"([^\"]+)\"");
     private static final Pattern FMKOREA_LINK_ID = Pattern.compile("\\bdata-document_srl=\"(\\d+)\"");
@@ -82,10 +100,14 @@ class DealEvidence {
     record Reactions(int sampled, int positive, int goodPrice, int bought, int goodTaste, int warning,
                      boolean recommended) {}
     record Result(String boardStatus, String statusBasis, String stock, String stockMarket,
-                  Reactions reactions, Instant checkedAt, Instant stockCheckedAt) {}
-    record Article(String status, Reactions reactions, URI merchant) {}
+                  Reactions reactions, Instant checkedAt, Instant stockCheckedAt,
+                  Instant expiresAt, boolean saleExpired, MerchantStock.Price increasedPrice, String imageUrl) {}
+    record Article(String status, Reactions reactions, URI merchant, Instant expiresAt,
+                   boolean conditionalPrice, String imageUrl) {}
     private record Entry(Article article, String basis, Instant checkedAt, boolean manual, Instant merchantSeenAt) {}
-    private record Stock(String status, Instant attemptedAt, Instant verifiedAt) {}
+    private record Stock(String status, Instant attemptedAt, Instant verifiedAt, MerchantStock.Price price) {}
+    private record PriceWatch(URI product, String title, String priceKey, Instant postedAt) {}
+    private record SalePrice(PriceWatch watch, MerchantStock.Price increasedPrice) {}
     private record StockCandidate(DealPost post, Instant lastAttempt) {}
 
     @FunctionalInterface
@@ -100,6 +122,7 @@ class DealEvidence {
     private final PageReader pages;
     private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<>();
     private final LinkedHashMap<URI, Stock> stocks = new LinkedHashMap<>();
+    private final LinkedHashMap<String, SalePrice> salePrices = new LinkedHashMap<>();
     private final Map<String, Instant> pauseUntil = new HashMap<>();
     private final AtomicBoolean reading = new AtomicBoolean();
     private final AtomicBoolean scanning = new AtomicBoolean();
@@ -125,9 +148,9 @@ class DealEvidence {
         for (var group : deals) {
             for (var post : group.posts()) {
                 var entry = entries.get(post.id());
-                if (entry == null) continue;
-                var result = result(entry, now);
-                if (entry.checkedAt().isAfter(now.minus(RECENT)) || result.stockCheckedAt() != null) {
+                var result = result(post, entry, now);
+                if ((entry != null && entry.checkedAt().isAfter(now.minus(RECENT))) || result.stockCheckedAt() != null
+                        || result.expiresAt() != null || result.increasedPrice() != null || result.imageUrl() != null) {
                     results.put(post.id(), result);
                 }
             }
@@ -182,6 +205,12 @@ class DealEvidence {
 
     void scanStock(List<DealGroups.Group> groups) {
         for (var candidate : stockCandidates(groups, clock.instant())) inspect(candidate.post(), false, true);
+        synchronized (this) {
+            var now = clock.instant();
+            for (var group : groups) {
+                for (var post : group.posts()) recordSalePrice(post, entries.get(post.id()), now);
+            }
+        }
     }
 
     private synchronized List<StockCandidate> stockCandidates(List<DealGroups.Group> groups, Instant now) {
@@ -192,6 +221,8 @@ class DealEvidence {
             for (var post : group.posts()) {
                 if (!STOCK_SOURCES.contains(post.source())) continue;
                 var entry = entries.get(post.id());
+                var deadline = expiresAt(post, entry);
+                if (deadline != null && !now.isBefore(deadline)) continue;
                 if (entry != null && entry.article().status().equals(ENDED) && articleRecent(post.id(), now)) continue;
                 var merchant = entry == null ? null : entry.article().merchant();
                 if (merchant == null) {
@@ -202,7 +233,8 @@ class DealEvidence {
                     var lastAttempt = stock == null ? Instant.EPOCH : stock.attemptedAt();
                     if (!entry.merchantSeenAt().isAfter(now.minus(LINK_INTERVAL)) && !articleRecent(post.id(), now)) {
                         candidates.add(new StockCandidate(post, entry.checkedAt()));
-                    } else if (!lastAttempt.isAfter(cutoff) && products.add(merchant)) {
+                    } else if (entry.merchantSeenAt().isAfter(now.minus(STOCK_VALID))
+                            && !lastAttempt.isAfter(cutoff) && products.add(merchant)) {
                         candidates.add(new StockCandidate(post, lastAttempt));
                     }
                 }
@@ -234,10 +266,15 @@ class DealEvidence {
                 }
             }
             var merchant = entry.article().merchant();
-            if (checkStock && merchant != null && (manual || !entry.article().status().equals(ENDED))) {
+            if (checkStock && merchant != null && entry.merchantSeenAt().isAfter(clock.instant().minus(STOCK_VALID))
+                    && (manual || !entry.article().status().equals(ENDED))) {
                 checkMerchant(merchant, manual);
             }
-            return result(entry, clock.instant());
+            synchronized (this) {
+                var now = clock.instant();
+                if (checkStock) recordSalePrice(post, entry, now);
+                return result(post, entry, now);
+            }
         } finally {
             reading.set(false);
         }
@@ -247,7 +284,7 @@ class DealEvidence {
         var expected = URI.create(post.url());
         var page = post.source().equals("ppomppu") ? null : request(expected);
         var loaded = page != null && page.status() == 200;
-        var article = article(mapper, post.source(), expected, loaded ? page.body() : "");
+        var article = article(mapper, post.source(), expected, loaded ? page.body() : "", post.postedAt());
         var status = article.status();
         String basis = status.equals(UNKNOWN) ? null : "COMMUNITY";
         if (manual && status.equals(UNKNOWN)) {
@@ -255,15 +292,16 @@ class DealEvidence {
             if (!status.equals(UNKNOWN)) basis = "WHATDEAL";
         }
         var now = clock.instant();
-        var merchant = article.merchant();
-        var merchantSeenAt = merchant == null ? null : now;
-        if (!loaded && (page == null || page.status() == 429 || page.status() >= 500)
-                && previous != null && previous.merchantSeenAt() != null
-                && previous.merchantSeenAt().isAfter(now.minus(STOCK_VALID))) {
-            merchant = previous.article().merchant();
+        var merchantSeenAt = article.merchant() == null ? null : now;
+        if (!loaded && (page == null || page.status() == 429 || page.status() >= 500) && previous != null) {
+            article = new Article(status, article.reactions(), previous.article().merchant(), previous.article().expiresAt(),
+                    previous.article().conditionalPrice(), previous.article().imageUrl());
             merchantSeenAt = previous.merchantSeenAt();
+        } else if (!article.status().equals(status)) {
+            article = new Article(status, article.reactions(), article.merchant(), article.expiresAt(),
+                    article.conditionalPrice(), article.imageUrl());
         }
-        return new Entry(new Article(status, article.reactions(), merchant), basis, now, manual, merchantSeenAt);
+        return new Entry(article, basis, now, manual, merchantSeenAt);
     }
 
     private void checkMerchant(URI merchant, boolean manual) {
@@ -274,28 +312,68 @@ class DealEvidence {
         }
         var interval = manual ? MANUAL_CACHE : STOCK_INTERVAL;
         if (previous != null && previous.attemptedAt().isAfter(now.minus(interval))) return;
-        var status = merchantStock(mapper, merchant, html(merchant));
+        var listing = merchantListing(mapper, merchant, html(merchant));
+        var status = listing.stock();
         now = clock.instant();
         var stock = status.equals(UNKNOWN) && previous != null
-                ? new Stock(previous.status(), now, previous.verifiedAt())
-                : new Stock(status, now, status.equals(UNKNOWN) ? null : now);
+                ? new Stock(previous.status(), now, previous.verifiedAt(), null)
+                : new Stock(status, now, status.equals(UNKNOWN) ? null : now, listing.price());
         synchronized (this) {
             stocks.putLast(merchant, stock);
             if (stocks.size() > MAX_RESULTS) stocks.pollFirstEntry();
         }
     }
 
-    private synchronized Result result(Entry entry, Instant now) {
-        var merchant = entry.article().merchant();
+    private void recordSalePrice(DealPost post, Entry entry, Instant now) {
+        var watch = priceWatch(post, entry);
+        var previous = salePrices.get(post.id());
+        if (previous != null && !previous.watch().equals(watch)) {
+            salePrices.remove(post.id());
+            previous = null;
+        }
+        if (watch == null || !entry.merchantSeenAt().isAfter(now.minus(STOCK_VALID))) return;
+        var stock = stocks.get(watch.product());
+        if (stock == null || stock.price() == null || stock.attemptedAt().isBefore(watch.postedAt())
+                || !stock.attemptedAt().isAfter(now.minus(STOCK_VALID))) return;
+
+        var price = stock.price();
+        var priceKey = watch.priceKey().split(":", 2);
+        if (!price.currency().equals(priceKey[0])) return;
+        var increased = price.amount().compareTo(new BigDecimal(priceKey[1])) > 0;
+        if (increased && previous == null) return;
+        salePrices.putLast(post.id(), new SalePrice(watch, increased ? price : null));
+        if (salePrices.size() > MAX_RESULTS) salePrices.pollFirstEntry();
+    }
+
+    private static PriceWatch priceWatch(DealPost post, Entry entry) {
+        if (entry == null || entry.article().merchant() == null || entry.article().conditionalPrice()
+                || !ProductIdentity.standardPrice(DealGroups.fold(post.title()))
+                || DealGroups.fold(post.market()).contains("와우")) return null;
+        var key = DealPost.priceKey(post.price());
+        return key.isEmpty() || key.equals("KRW:0") ? null
+                : new PriceWatch(entry.article().merchant(), post.title(), key, post.postedAt());
+    }
+
+    private static Instant expiresAt(DealPost post, Entry entry) {
+        if (entry != null && entry.article().expiresAt() != null) return entry.article().expiresAt();
+        return DealDeadline.fromTitle(post.title(), post.postedAt());
+    }
+
+    private Result result(DealPost post, Entry entry, Instant now) {
+        var merchant = entry == null ? null : entry.article().merchant();
         var stock = stocks.get(merchant);
         var confirmed = stock != null && stock.verifiedAt() != null
                 && entry.merchantSeenAt().isAfter(now.minus(STOCK_VALID))
                 && stock.verifiedAt().isAfter(now.minus(STOCK_VALID));
-        var recent = entry.checkedAt().isAfter(now.minus(RECENT));
+        var recent = entry != null && entry.checkedAt().isAfter(now.minus(RECENT));
+        var deadline = expiresAt(post, entry);
+        var sale = salePrices.get(post.id());
+        var increased = sale != null && sale.watch().equals(priceWatch(post, entry)) ? sale.increasedPrice() : null;
         return new Result(recent ? entry.article().status() : UNKNOWN, recent ? entry.basis() : null,
                 confirmed ? stock.status() : UNKNOWN, MerchantStock.storeLabel(merchant),
-                recent ? entry.article().reactions() : NO_REACTIONS, entry.checkedAt(),
-                confirmed ? stock.verifiedAt() : null);
+                recent ? entry.article().reactions() : NO_REACTIONS, entry == null ? null : entry.checkedAt(),
+                confirmed ? stock.verifiedAt() : null, deadline, deadline != null && !now.isBefore(deadline),
+                increased, entry == null ? null : entry.article().imageUrl());
     }
 
     private String whatDealStatus(DealPost post) {
@@ -342,12 +420,17 @@ class DealEvidence {
     }
 
     static Article article(JsonMapper mapper, String source, URI expected, String html) {
+        return article(mapper, source, expected, html, null);
+    }
+
+    static Article article(JsonMapper mapper, String source, URI expected, String html, Instant postedAt) {
         var nodes = structured(mapper, html);
         var forum = nodes.stream().filter(node -> node.path("@type").asText().equals("DiscussionForumPosting")
                 && sameArticle(source, expected, node.path("url").asText())).findFirst();
         var status = source.equals("quasarzone") ? state(capture(QZ_STATUS, html)) : UNKNOWN;
         var title = forum.map(node -> node.path("headline").asText()).orElseGet(() -> capture(OG_TITLE, html));
-        if (status.equals(UNKNOWN) && ENDED_TITLE.matcher(clean(title).replaceFirst("\\s+- 핫딜 채널$", "")).find()) {
+        title = clean(title).replaceFirst("\\s+- 핫딜 채널$", "");
+        if (status.equals(UNKNOWN) && ENDED_TITLE.matcher(title).find()) {
             status = ENDED;
         }
 
@@ -362,11 +445,60 @@ class DealEvidence {
             case "fmkorea" -> articleProduct(capture(FMKOREA_OPTIONS, html), expected.getPath());
             default -> null;
         };
-        return new Article(status, reactions(comments), merchant);
+        var body = switch (source) {
+            case "arca" -> divContent(ARCA_BODY, html, null);
+            case "fmkorea" -> divContent(FMKOREA_BODY, html, expected.getPath().substring(1));
+            default -> forum.map(node -> node.path("text").asText()).orElse("");
+        };
+        var bodyText = HtmlUtils.htmlUnescape(MARKUP.matcher(LINE_BREAK.matcher(body).replaceAll("\n")).replaceAll(" "));
+        var deadline = DealDeadline.fromTitle(title, postedAt);
+        if (deadline == null) deadline = DealDeadline.fromBody(bodyText, postedAt);
+        var conditionalPrice = !ProductIdentity.standardPrice(DealGroups.fold(title))
+                || !ProductIdentity.standardPrice(DealGroups.fold(bodyText));
+        return new Article(status, reactions(comments), merchant, deadline, conditionalPrice, articleImage(source, expected, html));
     }
 
     static String merchantStock(JsonMapper mapper, URI product, String html) {
+        return merchantListing(mapper, product, html).stock();
+    }
+
+    static MerchantStock.Listing merchantListing(JsonMapper mapper, URI product, String html) {
         return MerchantStock.read(mapper, product, structured(mapper, html), html);
+    }
+
+    private static String divContent(Pattern marker, String html, String id) {
+        var start = marker.matcher(html);
+        if (!start.find() || (id != null && !id.equals(start.group(1)))) return "";
+        var tags = DIV_TAG.matcher(html).region(start.end(), html.length());
+        int depth = 1;
+        while (tags.find()) {
+            depth += html.charAt(tags.start() + 1) == '/' ? -1 : 1;
+            if (depth == 0) return html.substring(start.end(), tags.start());
+        }
+        return "";
+    }
+
+    static String imageSources() {
+        return String.join(" ", IMAGE_ROOTS.values().stream().map(URI::toString).sorted().toList());
+    }
+
+    private static String articleImage(String source, URI article, String html) {
+        var root = IMAGE_ROOTS.get(source);
+        if (root == null) return null;
+        var images = OG_IMAGE.matcher(html);
+        while (images.find()) {
+            var value = images.group(1) == null ? images.group(2) : images.group(1);
+            try {
+                var image = article.resolve(HtmlUtils.htmlUnescape(value).strip());
+                var path = image.getRawPath();
+                if (root.getScheme().equals(image.getScheme()) && root.getHost().equals(image.getHost())
+                        && image.getUserInfo() == null && image.getPort() == -1 && path != null
+                        && path.startsWith(root.getRawPath()) && IMAGE_PATH.matcher(path).matches()) return image.toString();
+            } catch (IllegalArgumentException invalid) {
+                // The next metadata URL may still be valid.
+            }
+        }
+        return null;
     }
 
     static Reactions reactions(List<String> comments) {

@@ -34,6 +34,7 @@ const KST_DAY = new Intl.DateTimeFormat('en-CA', {
 });
 
 const byId = id => document.getElementById(id);
+const publicView = document.body.dataset.publicView === 'true';
 const refresh = byId('refresh');
 const search = byId('search');
 const filters = [...byId('filters').querySelectorAll('button')];
@@ -58,7 +59,7 @@ let limit = PAGE_SIZE;
 let busy = false;
 let apiError = '';
 let toastTimer;
-let tracking = loadTracking(defaultTracking());
+let tracking = publicView ? defaultTracking() : loadTracking(defaultTracking());
 let settingsRevision = -1;
 let importingKeywords;
 
@@ -174,7 +175,15 @@ function matchesFilter(deal, filter, watchedTerms) {
 }
 
 function isConfirmedEnded(result) {
-  return result?.boardStatus === 'ENDED' || result?.stock === 'OUT_OF_STOCK';
+  return Boolean(confirmedEndLabel(result));
+}
+
+function confirmedEndLabel(result) {
+  if (result?.stock === 'OUT_OF_STOCK') return '품절';
+  if (result?.saleExpired) return '할인 마감';
+  if (result?.increasedPrice) return '판매가 상승';
+  if (result?.boardStatus === 'ENDED') return '종료 표시';
+  return '';
 }
 
 function hasGoodReactions(post) {
@@ -186,10 +195,6 @@ function reactionPriority(post) {
   if (isMarkedEnded(post) || isConfirmedEnded(result)) return -1;
   if (result?.reactions?.recommended) return 1;
   return result?.reactions?.warning > 0 ? -1 : 0;
-}
-
-function dealReactionPriority(deal) {
-  return Math.max(...deal.posts.map(reactionPriority));
 }
 
 function isHouseholdGoods(post) {
@@ -208,6 +213,12 @@ function describeEvidence(result) {
   const basis = result.statusBasis === 'WHATDEAL' ? '왓딜' : '게시판';
   if (result.boardStatus === 'OPEN') details.push(basis + ' 진행 표시');
   if (result.boardStatus === 'ENDED') details.push(basis + ' 종료 확인');
+  if (result.expiresAt) {
+    details.push((result.saleExpired ? '할인 마감됨 ' : '할인 마감 ') + formatTime(result.expiresAt) + ' (한국 시간)');
+  }
+  if (result.increasedPrice) {
+    details.push('쇼핑몰 판매가 ' + formatMoney(result.increasedPrice.amount, result.increasedPrice.currency) + '으로 상승');
+  }
   if (result.stockMarket) {
     const labels = {
       IN_STOCK: '재고 있음 표시', OUT_OF_STOCK: '품절 표시',
@@ -228,7 +239,7 @@ function describeEvidence(result) {
     ].filter(Boolean);
     details.push('댓글 ' + reaction.sampled + '건' + (counts.length ? ' (' + counts.join(', ') + ')' : ''));
   }
-  if (result.statusBasis || reaction.sampled || !result.stockCheckedAt) {
+  if (result.checkedAt && (result.statusBasis || reaction.sampled || !result.stockCheckedAt)) {
     details.push('게시글 확인 ' + formatTime(result.checkedAt));
   }
   return details.join(' · ');
@@ -275,7 +286,8 @@ function renderDealInsights(row, post, recommendedPost) {
   const showEvidence = (showUnchecked = false) => {
     const result = snapshot.evidence?.[post.id];
     const details = [];
-    if (result && (showUnchecked || result.statusBasis || result.reactions.sampled || result.stockMarket)) {
+    if (result && (showUnchecked || result.statusBasis || result.reactions.sampled || result.stockMarket
+        || result.expiresAt || result.increasedPrice)) {
       details.push(describeEvidence(result));
     }
     if (recommendedPost && recommendedPost.id !== post.id && hasGoodReactions(recommendedPost)) {
@@ -288,6 +300,7 @@ function renderDealInsights(row, post, recommendedPost) {
   showEvidence();
 
   const button = row.querySelector('.deal-check');
+  if (!button) return;
   button.setAttribute('aria-label', post.title + ' 상태와 댓글 확인');
   button.addEventListener('click', async () => {
     button.disabled = true;
@@ -301,11 +314,12 @@ function renderDealInsights(row, post, recommendedPost) {
       if (!response.ok) throw new Error('글을 확인할 수 없습니다. 목록을 새로고침해 주세요.');
       const checked = await response.json();
       const previousPriority = reactionPriority(post);
+      const previousImage = snapshot.evidence?.[post.id]?.imageUrl ?? null;
       snapshot.evidence = { ...snapshot.evidence, [post.id]: checked };
       if (hideEnded.checked && isConfirmedEnded(checked)) {
         showToast(describeEvidence(checked));
         renderFeed();
-      } else if (reactionPriority(post) !== previousPriority) {
+      } else if (reactionPriority(post) !== previousPriority || (checked.imageUrl ?? null) !== previousImage) {
         renderFeed();
       } else {
         showEvidence(true);
@@ -358,7 +372,7 @@ function renderDealOffers(row, posts, lead) {
       : (shippingLabel(post.shipping) || '배송비 미확인');
     const terms = hint?.total && !hint.total.standard ? ' · 할인 조건 확인' : '';
     const result = snapshot.evidence?.[post.id];
-    const status = ended ? (result?.stock === 'OUT_OF_STOCK' ? ' · 품절' : ' · 종료 표시')
+    const status = ended ? ' · ' + (confirmedEndLabel(result) || '종료 표시')
       : result?.stock === 'CHECK_OPTIONS' ? ' · 옵션별 재고' : '';
     entry.append(market, ' ' + (post.price ?? '가격 미표기') + ' · ' + delivery + terms + status);
     if (post.id !== lead.id && hint?.history) {
@@ -371,11 +385,15 @@ function renderDealOffers(row, posts, lead) {
   section.hidden = false;
 }
 
-function dealRow(deal) {
-  const row = template.content.firstElementChild.cloneNode(true);
+function displayedPost(deal) {
   const preferred = sourceFilter === 'recommended' ? deal.posts.find(hasGoodReactions)
     : deal.posts.find(item => item.source === sourceFilter);
-  const post = preferred ?? deal.posts[0];
+  return preferred ?? deal.posts[0];
+}
+
+function dealRow(deal) {
+  const row = template.content.firstElementChild.cloneNode(true);
+  const post = displayedPost(deal);
   const title = row.querySelector('.deal-title');
   title.textContent = post.title;
   title.href = post.url;
@@ -403,6 +421,14 @@ function dealRow(deal) {
   time.textContent = relativeTime(post.postedAt);
   renderDealOffers(row, deal.posts, post);
   renderDealInsights(row, post, deal.posts.find(hasGoodReactions));
+  const thumbnail = row.querySelector('.deal-thumbnail');
+  const imageFor = item => snapshot.evidence?.[item.id]?.imageUrl;
+  const imageUrl = imageFor(post) ?? deal.posts.map(imageFor).find(Boolean);
+  if (imageUrl) {
+    thumbnail.addEventListener('error', () => { thumbnail.hidden = true; }, { once: true });
+    thumbnail.hidden = false;
+    thumbnail.src = imageUrl;
+  }
   return row;
 }
 
@@ -418,8 +444,7 @@ function matchingDeals() {
   })).filter(deal => deal.posts.length);
   return visible.filter(deal => (!needle || deal.posts.some(post =>
     normalizeKeyword(post.title + ' ' + post.market).includes(needle)))
-    && (!preference || deal.posts.some(post => preference.test(post.title))))
-    .sort((left, right) => dealReactionPriority(right) - dealReactionPriority(left));
+    && (!preference || deal.posts.some(post => preference.test(post.title))));
 }
 
 function updateFilterCounts(matching = matchingDeals(),
@@ -435,7 +460,8 @@ function renderFeed() {
   const needle = normalizeKeyword(search.value);
   const watchedTerms = tracking.keywords.map(rule => normalizeKeyword(rule.label)).filter(Boolean);
   const matching = matchingDeals();
-  const filtered = matching.filter(deal => matchesFilter(deal, sourceFilter, watchedTerms));
+  const filtered = matching.filter(deal => matchesFilter(deal, sourceFilter, watchedTerms))
+    .sort((left, right) => Date.parse(displayedPost(right).postedAt) - Date.parse(displayedPost(left).postedAt));
   updateFilterCounts(matching, watchedTerms);
 
   const description = '핫딜 ' + filtered.length + '건';
@@ -480,9 +506,11 @@ function renderStatus(manual = false) {
     status.dataset.state = 'waiting';
     statusLabel.textContent = '첫 목록 확인 중';
   }
-  const checking = manual || snapshot.checking;
-  refresh.disabled = Boolean(checking);
-  byId('refresh-label').textContent = checking ? '확인 중' : '새로고침';
+  if (refresh) {
+    const checking = manual || snapshot.checking;
+    refresh.disabled = Boolean(checking);
+    byId('refresh-label').textContent = checking ? '확인 중' : '새로고침';
+  }
 }
 
 function renderKeywords() {
@@ -562,7 +590,7 @@ async function checkAlerts() {
 }
 
 async function loadFeed(manual = false) {
-  if (busy) return;
+  if (busy || (manual && publicView)) return;
   busy = true;
   if (manual) renderStatus(true);
   const previous = snapshot.checkedAt;
@@ -577,7 +605,8 @@ async function loadFeed(manual = false) {
     snapshot = await response.json();
     apiError = '';
   } catch {
-    apiError = '로컬 서버에 연결할 수 없습니다. 실행 창을 확인해 주세요.';
+    apiError = publicView ? '핫딜 목록에 연결할 수 없습니다. 잠시 후 다시 확인해 주세요.'
+      : '로컬 서버에 연결할 수 없습니다. 실행 창을 확인해 주세요.';
     // Do not leave the refresh button disabled if a previous request had been running.
     snapshot.checking = false;
   } finally {
@@ -595,7 +624,7 @@ async function loadFeed(manual = false) {
     if (previous !== snapshot.checkedAt) showToast('최신 목록을 확인했습니다.');
     else if (snapshot.nextManualAt) showToast('다음 수동 확인은 ' + KST_TIME.format(new Date(snapshot.nextManualAt)) + ' 이후 할 수 있습니다.');
   }
-  if (!apiError) {
+  if (!apiError && !publicView) {
     try {
       await importLegacyKeywords();
       await applyKeywordSettings(snapshot.keywords);
@@ -607,34 +636,44 @@ async function loadFeed(manual = false) {
   }
 }
 
-byId('keyword-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const label = keywordInput.value.trim();
-  const needle = normalizeKeyword(label);
-  if (!needle) return;
-  try {
-    await saveKeyword('add', label);
-    keywordMessage.hidden = true;
-    keywordInput.value = '';
-  } catch (error) {
-    keywordMessage.textContent = error.message;
-    keywordMessage.hidden = false;
-  }
-  keywordInput.focus();
-});
+if (!publicView) {
+  byId('keyword-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const label = keywordInput.value.trim();
+    const needle = normalizeKeyword(label);
+    if (!needle) return;
+    try {
+      await saveKeyword('add', label);
+      keywordMessage.hidden = true;
+      keywordInput.value = '';
+    } catch (error) {
+      keywordMessage.textContent = error.message;
+      keywordMessage.hidden = false;
+    }
+    keywordInput.focus();
+  });
 
-desktopToggle.addEventListener('click', async () => {
-  const before = tracking.desktop && Notification.permission === 'granted';
-  const enabled = !before && (Notification.permission === 'granted'
-    || await Notification.requestPermission().catch(() => 'denied') === 'granted');
-  await updateTracking(state => ({ ...state, desktop: enabled }));
-});
+  desktopToggle.addEventListener('click', async () => {
+    const before = tracking.desktop && Notification.permission === 'granted';
+    const enabled = !before && (Notification.permission === 'granted'
+      || await Notification.requestPermission().catch(() => 'denied') === 'granted');
+    await updateTracking(state => ({ ...state, desktop: enabled }));
+  });
 
-byId('mark-read').addEventListener('click', () => {
-  void updateTracking(state => ({ ...state, unread: 0 }));
-});
-keywordInput.addEventListener('input', () => { keywordMessage.hidden = true; });
-refresh.addEventListener('click', () => { void loadFeed(true); });
+  byId('mark-read').addEventListener('click', () => {
+    void updateTracking(state => ({ ...state, unread: 0 }));
+  });
+  keywordInput.addEventListener('input', () => { keywordMessage.hidden = true; });
+  refresh.addEventListener('click', () => { void loadFeed(true); });
+  window.addEventListener('storage', event => {
+    if (event.key === STORE_KEY) {
+      tracking = loadTracking(tracking);
+      renderKeywords();
+      renderFeed();
+    }
+  });
+  renderKeywords();
+}
 search.addEventListener('input', () => {
   limit = PAGE_SIZE;
   renderFeed();
@@ -656,20 +695,12 @@ byId('show-more').addEventListener('click', () => {
   limit += PAGE_SIZE;
   renderFeed();
 });
-window.addEventListener('storage', event => {
-  if (event.key === STORE_KEY) {
-    tracking = loadTracking(tracking);
-    renderKeywords();
-    renderFeed();
-  }
-});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    renderKeywords();
+    if (!publicView) renderKeywords();
     void loadFeed();
   }
 });
 
-renderKeywords();
 void loadFeed();
 setInterval(() => { void loadFeed(); }, 15_000);

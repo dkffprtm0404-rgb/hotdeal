@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f5f4">
-  <meta name="description" content="퀘이사존 등 여섯 커뮤니티의 핫딜을 모아 보고 관심 상품 알림을 받는 로컬 대시보드">
+  <meta name="description" content="퀘이사존 등 여섯 커뮤니티의 핫딜을 모아 보는 핫딜 레이더">
   <title>핫딜 레이더</title>
   <link rel="stylesheet" href="/styles.css" th:href="@{/styles.css}">
   <script type="module" src="/app.mjs" th:src="@{/app.mjs}"></script>
 </head>
-<body>
+<body th:attr="data-public-view=${publicView}">
   <header class="topbar">
     <div class="shell topbar-inner">
       <a class="brand" href="/" aria-label="핫딜 레이더 홈">
@@ -17,12 +17,12 @@
         <span>핫딜 레이더</span>
       </a>
       <div class="top-actions">
-        <a class="mobile-alert-link" href="#keyword-title">알림 설정</a>
+        <a class="mobile-alert-link" href="#keyword-title" th:unless="${publicView}">알림 설정</a>
         <span class="status" id="sync-status" data-state="waiting">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="sync-label">첫 목록 확인 중</span>
         </span>
-        <button class="button refresh" id="refresh" type="button">
+        <button class="button refresh" id="refresh" type="button" th:unless="${publicView}">
           <span class="refresh-icon" aria-hidden="true"></span><span id="refresh-label">새로고침</span>
         </button>
       </div>
@@ -65,7 +65,7 @@
             <button type="button" data-filter="clien" aria-pressed="false">클리앙 <span class="count">0</span></button>
             <button type="button" data-filter="arca-only" aria-pressed="false">아카라이브 단독 <span class="count">0</span></button>
             <button type="button" data-filter="cross-posted" aria-pressed="false">교차 게시 <span class="count">0</span></button>
-            <button type="button" data-filter="watching" aria-pressed="false">관심 상품 <span class="count">0</span></button>
+            <button type="button" data-filter="watching" aria-pressed="false" th:unless="${publicView}">관심 상품 <span class="count">0</span></button>
             <button type="button" data-filter="recommended" aria-pressed="false">반응 좋은 딜 <span class="count">0</span></button>
           </div>
           <div class="feed-options" role="group" aria-label="핫딜 숨기기">
@@ -93,7 +93,7 @@
         </div>
       </section>
 
-      <aside class="sidebar" aria-label="관심 키워드와 알림">
+      <aside class="sidebar" aria-label="관심 키워드와 알림" th:unless="${publicView}">
         <section class="panel keyword-panel" aria-labelledby="keyword-title">
           <h2 id="keyword-title" tabindex="-1">알림 키워드</h2>
           <p class="panel-description">등록한 키워드가 새 글 제목에 나오면 알려드려요.</p>
@@ -148,12 +148,13 @@
         <div class="deal-insights">
           <p class="deal-history" hidden></p>
           <p class="deal-evidence" hidden></p>
-          <button type="button" class="deal-check">상태·댓글 확인</button>
+          <button type="button" class="deal-check" th:unless="${publicView}">상태·댓글 확인</button>
         </div>
         <div class="deal-archive" hidden>
           <strong>과거 카드가 · 배송 포함</strong>
           <ul></ul>
         </div>
+        <img class="deal-thumbnail" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
       </div>
       <div class="deal-price">
         <strong></strong>
@@ -165,6 +166,6 @@
   </template>
 
   <div class="toast" id="toast" role="status" hidden></div>
-  <noscript>핫딜 목록과 알림을 보려면 JavaScript를 켜 주세요.</noscript>
+  <noscript>핫딜 목록을 보려면 JavaScript를 켜 주세요.</noscript>
 </body>
 </html>
