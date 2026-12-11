@@ -21,11 +21,11 @@ const HOUSEHOLD_ITEMS = [
 const HOUSEHOLD_LABEL = /^(?:\[[^\]]+\]\s*)*\[?(?:생활잡화|생활용품|청소용품|주방소모품)(?:[\s\]:·/-]|$)/u;
 const HOME_APPLIANCE = /청소기|식기\s*세척기|무선\s*물걸레|전동\s*칫솔|제습기|공기\s*청정기|가습기|건조기|세탁기|전기\s*(?:밥솥|포트|주전자|면도기)|전자\s*레인지|에어\s*프라이어|주방\s*가전|구강\s*세정기|헤어\s*드라이[어기]/u;
 const HISTORY_LABELS = {
-  LOWER: '기록 최저 갱신',
-  MATCH: '기록 최저와 같음',
-  NEAR: '기록 최저 근접',
-  ABOVE: '이전 기록 비교',
+  LOWER: '최저가 갱신',
+  NEAR: '최저가 근접',
+  ABOVE: '평범',
 };
+const HISTORY_PERCENT = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });
 const KST_TIME = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
@@ -245,10 +245,63 @@ function describeEvidence(result) {
   return details.join(' · ');
 }
 
-function historyLabel(history) {
-  const basis = history.shippingIncluded ? '배송 포함 이전 최저 ' : '이전 최저 ';
-  return HISTORY_LABELS[history.position] + ' · ' + basis + formatMoney(history.previousLow, history.currency)
-    + (history.lowestMarket ? ' (' + history.lowestMarket + ')' : '');
+function historyAmount(amount, currency, pack) {
+  const money = formatMoney(amount, currency);
+  if (!pack) return money;
+  const precision = currency === 'KRW' || currency === 'JPY' ? 1 : 100;
+  const rounded = Math.round(amount * precision) / precision;
+  return pack.unit + '당 ' + (amount === rounded ? '' : '약 ') + money;
+}
+
+function historyReference(amount, currency, postedAt, market, pack) {
+  const [year, month, day] = KST_DAY.format(new Date(postedAt)).split('-');
+  const currentYear = KST_DAY.format(new Date()).slice(0, 4);
+  const date = (year === currentYear ? '' : year + '/') + month + '/' + day;
+  const bundle = pack?.count > 1 ? pack.count + pack.unit + ' ' + formatMoney(pack.total, currency) : '';
+  const details = [date, market, bundle].filter(Boolean).join(' · ');
+  return historyAmount(amount, currency, pack) + ' (' + details + ')';
+}
+
+function historyPercent(percent) {
+  return percent === 0 ? '0.1% 미만' : HISTORY_PERCENT.format(Math.abs(percent)) + '%';
+}
+
+function priceChangeLabel(change, currency, pack, showPercent) {
+  if (change.amount === 0) return '같은 가격';
+  const amount = historyAmount(Math.abs(change.amount), currency, pack);
+  const percent = showPercent && change.percent != null ? ' (' + historyPercent(change.percent) + ')' : '';
+  return amount + percent + (change.amount < 0 ? ' 낮음' : ' 높음');
+}
+
+function renderPriceHistory(target, history) {
+  const { currency, currentPack, lowestPack, changeFromLowest } = history;
+  const recent = history.recent;
+  const sameReference = recent && recent.postedAt === history.lowestAt
+    && recent.market === history.lowestMarket && recent.amount === history.previousLow && recent.pack?.count === lowestPack?.count;
+  const basis = history.shippingIncluded ? '배송 포함' : '상품가 기준';
+  const reference = sameReference ? '1년 기록 최저·최근 비교가 ' : '1년 기록 최저 ';
+  const lowest = historyReference(history.previousLow, currency, history.lowestAt, history.lowestMarket, lowestPack);
+  target.textContent = '📉 ' + reference + lowest + ' · ' + basis;
+  target.title = '최근 1년 수집 기록 · 비교 가능한 가격이 있었던 ' + history.observedDays + '일'
+    + (recent ? ' · 최근 비교가는 30일 이내 직전 등록가' : '');
+
+  if (changeFromLowest) {
+    const difference = priceChangeLabel(changeFromLowest, currency, currentPack, false);
+    let movement = difference;
+    if (changeFromLowest.percent) {
+      const sign = changeFromLowest.amount < 0 ? '-' : '+';
+      movement = sign + historyPercent(changeFromLowest.percent) + (sameReference ? ' (' + difference + ')' : '');
+    }
+    const current = '→ 지금' + (currentPack ? ' ' + historyAmount(history.currentAmount, currency, currentPack) : '');
+    const details = [current, movement, HISTORY_LABELS[history.position]].filter(Boolean).join(' · ');
+    target.append(make('span', 'deal-history-movement', details));
+  }
+
+  if (recent && !sameReference) {
+    const reference = historyReference(recent.amount, currency, recent.postedAt, recent.market, recent.pack);
+    const latest = '최근 비교가 ' + reference + ' · 현재 ' + priceChangeLabel(recent.change, currency, currentPack, true);
+    target.append(make('span', 'deal-recent-price', latest));
+  }
 }
 
 function renderDealInsights(row, post, recommendedPost) {
@@ -256,9 +309,11 @@ function renderDealInsights(row, post, recommendedPost) {
   const past = row.querySelector('.deal-history');
   if (priceHint?.history) {
     const history = priceHint.history;
-    past.textContent = historyLabel(history);
+    renderPriceHistory(past, history);
     past.dataset.position = history.position;
-    past.title = '최근 90일 수집 기록 · ' + history.observedDays + '일의 기록 · ' + formatTime(history.lowestAt);
+    past.hidden = false;
+  } else if (post.price) {
+    past.textContent = '📉 1년 최저가 비교 기록 없음';
     past.hidden = false;
   }
 
@@ -377,7 +432,7 @@ function renderDealOffers(row, posts, lead) {
     entry.append(market, ' ' + (post.price ?? '가격 미표기') + ' · ' + delivery + terms + status);
     if (post.id !== lead.id && hint?.history) {
       const history = document.createElement('span');
-      history.textContent = historyLabel(hint.history);
+      renderPriceHistory(history, hint.history);
       entry.append(history);
     }
     list.append(entry);

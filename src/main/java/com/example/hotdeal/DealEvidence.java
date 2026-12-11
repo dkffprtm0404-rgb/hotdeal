@@ -89,6 +89,9 @@ class DealEvidence {
                     + "\\s*<td\\b[^>]*>(.*?)</td>", Pattern.DOTALL);
     private static final Pattern FMKOREA_OPTIONS = Pattern.compile(
             "<table\\b[^>]*class=\"hotdeal_table\"[^>]*>(.*?)</table>", Pattern.DOTALL);
+    private static final Pattern ARCA_PRICE_FIELD = Pattern.compile(
+            "<td\\b[^>]*class=\"displayName\"[^>]*>\\s*<span>(가격|배송비)</span>\\s*</td>\\s*<td\\b[^>]*>(.*?)</td>",
+            Pattern.DOTALL);
     private static final Pattern ARCA_BODY = Pattern.compile(
             "<div\\b[^>]*class=\"[^\"]*\\barticle-content\\b[^\"]*\"[^>]*>");
     private static final Pattern FMKOREA_BODY = Pattern.compile(
@@ -107,6 +110,7 @@ class DealEvidence {
                   Instant expiresAt, boolean saleExpired, MerchantStock.Price increasedPrice, String imageUrl) {}
     record Article(String status, Reactions reactions, URI merchant, Instant expiresAt,
                    boolean conditionalPrice, String imageUrl) {}
+    record OriginalDeal(String body, String price, String shipping) {}
     private record Entry(Article article, String basis, Instant checkedAt, boolean manual, Instant merchantSeenAt) {}
     private record Stock(String status, Instant attemptedAt, Instant verifiedAt, MerchantStock.Price price) {}
     private record PriceWatch(URI product, String title, String priceKey, Instant postedAt) {}
@@ -448,11 +452,7 @@ class DealEvidence {
             case "fmkorea" -> articleProduct(capture(FMKOREA_OPTIONS, html), expected.getPath());
             default -> null;
         };
-        var body = switch (source) {
-            case "arca" -> divContent(ARCA_BODY, html, null);
-            case "fmkorea" -> divContent(FMKOREA_BODY, html, expected.getPath().substring(1));
-            default -> forum.map(node -> node.path("text").asText()).orElse("");
-        };
+        var body = dealBody(source, expected, html, forum.map(node -> node.path("text").asText()).orElse(""));
         var bodyText = HtmlUtils.htmlUnescape(MARKUP.matcher(LINE_BREAK.matcher(body).replaceAll("\n")).replaceAll(" "));
         var deadline = DealDeadline.fromTitle(title, postedAt);
         if (deadline == null) deadline = DealDeadline.fromBody(bodyText, postedAt);
@@ -467,6 +467,37 @@ class DealEvidence {
 
     static MerchantStock.Listing merchantListing(JsonMapper mapper, URI product, String html) {
         return MerchantStock.read(mapper, product, structured(mapper, html), html);
+    }
+
+    static OriginalDeal originalDeal(JsonMapper mapper, DealPost post, String html) {
+        var expected = URI.create(post.url());
+        var source = post.source();
+        var forumText = switch (source) {
+            case "arca", "fmkorea", "ppomppu" -> "";
+            default -> structured(mapper, html).stream()
+                    .filter(node -> "DiscussionForumPosting".equals(node.path("@type").asText())
+                            && sameArticle(source, expected, node.path("url").asText()))
+                    .map(node -> node.path("text").asText())
+                    .findFirst().orElse("");
+        };
+        var price = "";
+        var shipping = "";
+        if (source.equals("arca")) {
+            var fields = ARCA_PRICE_FIELD.matcher(capture(ARCA_OPTIONS, html));
+            while (fields.find()) {
+                if (fields.group(1).equals("가격")) price = clean(fields.group(2));
+                else shipping = clean(fields.group(2));
+            }
+        }
+        return new OriginalDeal(dealBody(source, expected, html, forumText), price, shipping);
+    }
+
+    private static String dealBody(String source, URI expected, String html, String forumText) {
+        return switch (source) {
+            case "arca" -> divContent(ARCA_BODY, html, null);
+            case "fmkorea" -> divContent(FMKOREA_BODY, html, expected.getPath().substring(1));
+            default -> forumText;
+        };
     }
 
     private static String divContent(Pattern marker, String html, String id) {
@@ -526,7 +557,7 @@ class DealEvidence {
         return CommentReactions.analyze(comments);
     }
 
-    private static List<JsonNode> structured(JsonMapper mapper, String html) {
+    static List<JsonNode> structured(JsonMapper mapper, String html) {
         var result = new ArrayList<JsonNode>();
         var scripts = JSON_LD.matcher(html);
         while (scripts.find()) {
@@ -594,16 +625,16 @@ class DealEvidence {
         };
     }
 
-    private static String capture(Pattern pattern, String html) {
+    static String capture(Pattern pattern, String html) {
         var match = pattern.matcher(html);
         return match.find() ? match.group(1) : "";
     }
 
-    private static String clean(String html) {
+    static String clean(String html) {
         return HtmlUtils.htmlUnescape(MARKUP.matcher(html).replaceAll(" ")).replaceAll("(?U)\\s+", " ").strip();
     }
 
-    private static Duration retryDelay(String header, Instant now) {
+    static Duration retryDelay(String header, Instant now) {
         if (header == null) return Duration.ofMinutes(10);
         try {
             var wait = header.matches("\\d+") ? Duration.ofSeconds(Long.parseLong(header))

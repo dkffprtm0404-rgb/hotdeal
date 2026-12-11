@@ -1,6 +1,5 @@
 package com.example.hotdeal;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
@@ -15,14 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilderFactory;
-import javax.xml.parsers.ParserConfigurationException;
 
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Element;
-import org.xml.sax.SAXException;
-import org.xml.sax.helpers.DefaultHandler;
+import org.w3c.dom.NodeList;
+
+import static com.example.hotdeal.PublicPage.rssText;
 
 @Component
 class WhatDealFeed {
@@ -74,25 +71,12 @@ class WhatDealFeed {
     }
 
     static List<DealPost> parse(byte[] bytes, BiPredicate<String, String> verifyQuasarzone) throws FeedException {
-        Element rss;
+        NodeList items;
         try {
-            var factory = DocumentBuilderFactory.newInstance();
-            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-            var builder = factory.newDocumentBuilder();
-            builder.setErrorHandler(new DefaultHandler());
-            rss = builder.parse(new ByteArrayInputStream(bytes)).getDocumentElement();
-        } catch (SAXException | IOException | ParserConfigurationException error) {
+            items = PublicPage.rssItems(bytes);
+        } catch (IOException error) {
             throw new FeedException("왓딜 RSS 형식을 읽을 수 없습니다.");
         }
-        var channels = rss.getElementsByTagName("channel");
-        if (!"rss".equals(rss.getTagName()) || channels.getLength() != 1) {
-            throw new FeedException("왓딜 RSS 형식을 읽을 수 없습니다.");
-        }
-        var channel = (Element) channels.item(0);
-        var items = channel.getElementsByTagName("item");
         var posts = new LinkedHashMap<String, DealPost>();
         for (int index = 0; index < items.getLength(); index++) {
             var item = (Element) items.item(index);
@@ -102,24 +86,19 @@ class WhatDealFeed {
         return List.copyOf(posts.values());
     }
 
-    private static String text(Element root, String tag) {
-        var element = root.getElementsByTagName(tag).item(0);
-        return element == null ? "" : element.getTextContent().replaceAll("(?U)\\s+", " ").strip();
-    }
-
     private static DealPost readItem(Element item, BiPredicate<String, String> verifyQuasarzone) {
-        var shareLink = text(item, "link");
+        var shareLink = rssText(item, "link");
         var link = SHARE_LINK.matcher(shareLink);
-        var title = text(item, "title");
+        var title = rssText(item, "title");
         if (!link.find() || title.isEmpty()) return null;
 
         Instant published;
         try {
-            published = RSS_DATE.parse(text(item, "pubDate"), Instant::from);
+            published = RSS_DATE.parse(rssText(item, "pubDate"), Instant::from);
         } catch (DateTimeParseException error) {
             return null;
         }
-        var fields = Arrays.stream(text(item, "description").split("\\s*·\\s*"))
+        var fields = Arrays.stream(rssText(item, "description").split("\\s*·\\s*"))
                 .filter(field -> !field.isEmpty()).toList();
         var first = fields.isEmpty() ? "" : fields.getFirst();
         boolean hasPrice = !DealPost.priceKey(first).isEmpty() && (!first.equals("무료") || fields.size() > 2);

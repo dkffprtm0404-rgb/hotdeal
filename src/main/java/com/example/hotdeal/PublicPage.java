@@ -1,9 +1,18 @@
 package com.example.hotdeal;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.SAXException;
+import org.xml.sax.helpers.DefaultHandler;
 
 final class PublicPage {
 
@@ -31,5 +40,30 @@ final class PublicPage {
         } finally {
             connection.disconnect();
         }
+    }
+
+    static NodeList rssItems(byte[] bytes) throws IOException {
+        try {
+            var factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            var builder = factory.newDocumentBuilder();
+            builder.setErrorHandler(new DefaultHandler());
+            var rss = builder.parse(new ByteArrayInputStream(bytes)).getDocumentElement();
+            var channels = rss.getElementsByTagName("channel");
+            if ("rss".equals(rss.getTagName()) && channels.getLength() == 1) {
+                return ((Element) channels.item(0)).getElementsByTagName("item");
+            }
+        } catch (SAXException | ParserConfigurationException error) {
+            throw new IOException("RSS 형식을 읽을 수 없습니다.", error);
+        }
+        throw new IOException("RSS 형식을 읽을 수 없습니다.");
+    }
+
+    static String rssText(Element root, String tag) {
+        var node = root.getElementsByTagName(tag).item(0);
+        return node == null ? "" : node.getTextContent().replaceAll("(?U)\\s+", " ").strip();
     }
 }

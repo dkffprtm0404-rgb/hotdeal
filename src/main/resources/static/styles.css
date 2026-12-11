@@ -212,7 +212,10 @@ h1, h2, p { margin: 0; }
 }
 .deal-insights { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; margin-top: 5px; }
 .deal-history, .deal-evidence { margin: 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.deal-history { font-variant-numeric: tabular-nums; }
 .deal-history[data-position="LOWER"], .deal-history[data-position="MATCH"] { color: var(--green); }
+.deal-history-movement, .deal-recent-price { display: block; margin-top: 2px; }
+.deal-recent-price { color: var(--muted); }
 .deal-check {
   border: 0;
   padding: 2px 0;

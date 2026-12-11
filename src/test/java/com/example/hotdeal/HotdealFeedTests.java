@@ -114,7 +114,8 @@ class HotdealFeedTests {
             }
         };
         var prices = new DealPrices(data, JsonMapper.builder().findAndAddModules().build(), clock, false);
-        var radar = new RadarService(feed, data, prices, clock, false);
+        var dealbago = new DealbagoFeed(clock, (uri, limit, accept) -> DealbagoFeedTests.ok(DealbagoFeedTests.channel()));
+        var radar = new RadarService(feed, dealbago, data, prices, clock, false);
         radar.refresh(false);
         radar.refresh(true);
         assertEquals(1, calls.get());
@@ -125,9 +126,70 @@ class HotdealFeedTests {
         assertTrue(radar.status().error().contains("연결"));
         assertEquals(1, radar.status().deals().size());
         var reopenedPrices = new DealPrices(data, JsonMapper.builder().findAndAddModules().build(), clock, false);
-        var reopened = new RadarService(feed, data, reopenedPrices, clock, false);
+        var reopened = new RadarService(feed, dealbago, data, reopenedPrices, clock, false);
         assertEquals(TIME, reopened.status().checkedAt());
         assertEquals(radar.status().deals(), reopened.status().deals());
+    }
+
+    @Test
+    void addsMissingFmkoreaPostsAndPrefersWhatDealWhenAnIdOverlaps() {
+        var clock = new TestClock(TIME);
+        var data = localData();
+        var first = post("fmkorea", "10", "왓딜 이어폰", "19,900원", "쿠팡", "무료", TIME);
+        var later = post("fmkorea", "20", "왓딜 키보드", "28,900원", "네이버", "무료", TIME);
+        var missing = post("fmkorea", "20", "딜바고 키보드", "29,900원", "네이버", "", TIME);
+        var duplicate = post("fmkorea", "10", "딜바고 이어폰", "20,900원", "쿠팡", "", TIME);
+        var feed = new WhatDealFeed() {
+            @Override
+            List<DealPost> read() {
+                return clock.instant().equals(TIME) ? List.of(first) : List.of(first, later);
+            }
+        };
+        var dealbago = new DealbagoFeed(clock) {
+            @Override
+            List<DealPost> read(Instant cutoff) {
+                return List.of(missing, duplicate);
+            }
+        };
+        var prices = new DealPrices(data, JsonMapper.builder().findAndAddModules().build(), clock, false);
+        var radar = new RadarService(feed, dealbago, data, prices, clock, false);
+
+        radar.refresh(false);
+        assertEquals(missing, radar.post("fmkorea:20"));
+        assertEquals(first, radar.post("fmkorea:10"));
+        assertEquals(2, radar.status().deals().stream().flatMap(group -> group.posts().stream()).count());
+
+        clock.now = TIME.plusSeconds(181);
+        radar.refresh(false);
+        assertEquals(later, radar.post("fmkorea:20"));
+        assertEquals(2, radar.status().deals().stream().flatMap(group -> group.posts().stream()).count());
+        var reopened = new RadarService(feed, dealbago, data, prices, clock, false);
+        assertEquals(later, reopened.post("fmkorea:20"));
+        assertEquals(2, reopened.status().deals().stream().flatMap(group -> group.posts().stream()).count());
+    }
+
+    @Test
+    void refreshesWhatDealWhenTheSupplementIsUnavailable() {
+        var clock = Clock.fixed(TIME, ZoneOffset.UTC);
+        var data = localData();
+        var post = post("arca", "10", "에어팟", "19,900원", "쿠팡", "무료", TIME);
+        var feed = new WhatDealFeed() {
+            @Override
+            List<DealPost> read() {
+                return List.of(post);
+            }
+        };
+        var dealbago = new DealbagoFeed(clock, (uri, maxBytes, accept) -> {
+            throw new IOException("offline");
+        });
+        var prices = new DealPrices(data, JsonMapper.builder().findAndAddModules().build(), clock, false);
+        var radar = new RadarService(feed, dealbago, data, prices, clock, false);
+
+        radar.refresh(true);
+
+        assertEquals(post, radar.post("arca:10"));
+        assertEquals(TIME, radar.status().checkedAt());
+        assertNull(radar.status().error());
     }
 
     @Test

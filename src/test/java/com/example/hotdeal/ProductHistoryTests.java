@@ -31,8 +31,7 @@ class ProductHistoryTests {
             "갤럭시 버즈4 프로 신한 카드 할인, Samsung SM-R640 신한카드",
             "갤럭시 버즈4 프로 블랙, Samsung SM-R640 Black",
             "Samsung 990 PRO SSD 2 TB 당일출고, 삼성전자 SSD 990Pro 2TB",
-            "ASUS Dual GeForce RTX 5070 12GB 그래픽카드, 에이수스 듀얼 RTX5070 12GB",
-            "오리온 황치즈 미쯔 222g x 5개 무료배송, 오리온 미쯔 황치즈 222g 5개"
+            "ASUS Dual GeForce RTX 5070 12GB 그래픽카드, 에이수스 듀얼 RTX5070 12GB"
     })
     void comparesRecognizableProductsWithRewordedTitles(String currentTitle, String earlierTitle) {
         var comparison = comparison(currentTitle, earlierTitle);
@@ -67,7 +66,6 @@ class ProductHistoryTests {
             "ASUS Dual GeForce RTX 5070 12GB 그래픽카드, 에이수스 듀얼 RTX5070 Ti 12GB",
             "ASUS Dual GeForce RTX 5070 12GB 그래픽카드, MSI 벤투스 2X RTX5070 12GB",
             "ASUS Dual GeForce RTX 5070 12GB 그래픽카드, 에이수스 듀얼 RTX5070 OC 12GB",
-            "오리온 황치즈 미쯔 222g x 5개, 오리온 미쯔 황치즈 222g 3개",
             "오리온 황치즈 미쯔 222g x 5개, 오리온 미쯔 황치즈 223g 5개",
             "오리온 황치즈 미쯔 222g x 5개, 오리온 미쯔 황치즈 6p 222g 5개",
             "오리온 황치즈 미쯔 222g x 5개, 오리온 미쯔 초코 222g 5개",
@@ -82,6 +80,20 @@ class ProductHistoryTests {
     })
     void keepsDifferentOrUnverifiedProductsAndTermsApart(String currentTitle, String earlierTitle) {
         assertNull(comparison(currentTitle, earlierTitle));
+    }
+
+    @Test
+    void comparesVerifiedFoodUnitPricesAcrossQuantitiesAndTitleWording() {
+        var sameSize = comparison("오리온 황치즈 미쯔 222g x 5개 무료배송", "오리온 미쯔 황치즈 222g 5개");
+        assertNotNull(sameSize);
+        assertEquals("NEAR", sameSize.position());
+        assertEquals(0, new BigDecimal("20000").compareTo(sameSize.previousLow()));
+
+        var otherSize = comparison("오리온 황치즈 미쯔 222g x 5개", "오리온 미쯔 황치즈 222g 3개");
+        assertNotNull(otherSize);
+        assertEquals(5, otherSize.currentPack().count());
+        assertEquals(3, otherSize.lowestPack().count());
+        assertEquals(new BigDecimal("-37.6"), otherSize.changeFromLowest().percent());
     }
 
     @Test
@@ -100,6 +112,9 @@ class ProductHistoryTests {
         assertEquals("롯데on", comparison.lowestMarket());
         assertEquals("NEAR", comparison.position());
         assertTrue(comparison.shippingIncluded());
+        assertEquals(new BigDecimal("100000"), comparison.recent().amount());
+        assertEquals(new BigDecimal("2000"), comparison.recent().change().amount());
+        assertEquals(new BigDecimal("2.0"), comparison.recent().change().percent());
     }
 
     @Test
@@ -168,7 +183,7 @@ class ProductHistoryTests {
         var current = observe("1", "Samsung Galaxy Buds4 Pro", "104000원", "G마켓", "무료", NOW);
         var comparison = DealPrices.compare(current, List.of(
                 observe("2", "갤럭시 버즈4 프로 SM-R640", "90000원", "G마켓", "무료", NOW.minus(Duration.ofHours(24))),
-                observe("3", "갤럭시 버즈4 프로 SM-R640", "80000원", "G마켓", "무료", NOW.minus(Duration.ofDays(91))),
+                observe("3", "갤럭시 버즈4 프로 SM-R640", "80000원", "G마켓", "무료", NOW.minus(Duration.ofDays(366))),
                 observe("4", "갤럭시 버즈4 프로 SM-R640", "101000원", "G마켓", "무료", NOW.minus(Duration.ofHours(25))),
                 observe("5", "갤럭시 버즈4 프로 SM-R640", "100000원", "G마켓", "무료", NOW.minus(Duration.ofDays(90))),
                 observe("6", "갤럭시 버즈4 프로 SM-R640", "80000원", "G마켓", "무료", NOW.plusSeconds(60))));
@@ -186,7 +201,7 @@ class ProductHistoryTests {
                     "postedAt":"2026-11-27T05:00:00Z"},
                   {"postId":"arca:3","condition":{"title":"일반과일혼합세트",
                     "market":"지마켓","shipping":"무료","currency":"KRW"},"price":21000,
-                    "postedAt":"2026-11-27T05:00:00Z"}
+                    "postedAt":"2026-02-26T05:00:00Z"}
                 ]}
                 """;
         var file = directory.resolve("price-history.json");
@@ -217,7 +232,8 @@ class ProductHistoryTests {
         var luna = post("81", "Harman/Kardon LUNA Portable Bluetooth Speaker", "88940원", "G마켓", "무료", NOW);
         var luna2 = post("82", "하만카돈 루나2", "139000원", "G마켓", "무료", NOW);
         var black = post("83", "하만카돈 LUNA 블랙", "92900원", "11번가", "무료", NOW);
-        var groups = DealGroups.combine(List.of(luna, luna2, black));
+        var unpriced = post("84", "하만카돈 루나", null, "11번가", "", NOW);
+        var groups = DealGroups.combine(List.of(luna, luna2, black, unpriced));
         var hints = prices.view(groups);
         var archive = hints.get(luna.id()).archived();
         assertEquals(List.of(new BigDecimal("97340"), new BigDecimal("97350")),
@@ -228,6 +244,39 @@ class ProductHistoryTests {
         assertNull(hints.get(luna.id()).history());
         assertTrue(hints.get(luna2.id()).archived().isEmpty());
         assertTrue(hints.get(black.id()).archived().isEmpty());
+        assertEquals(archive, hints.get(unpriced.id()).archived());
+    }
+
+    @Test
+    void usesVerifiedEarlierOffersAndKeepsRecordedConditionsAttached(@TempDir Path directory) throws Exception {
+        var mapper = JsonMapper.builder().findAndAddModules().build();
+        var data = new LocalData(directory.toString(), mapper);
+        var prices = new DealPrices(data, mapper, Clock.fixed(NOW, ZoneOffset.UTC), false);
+        var kimchi = post("86", "명장 김치찌개김치찜 250g 10개입", "20970원", "G마켓", "무료", NOW);
+        var larger = post("87", "명장 김치찌개김치찜 300g 10개입", "22000원", "G마켓", "무료", NOW);
+        var brita = post("88", "브리타 막스트라 프로 퓨어 퍼포먼스 필터 3입", "20690원", "11번가", "무료", NOW);
+        var groups = DealGroups.combine(List.of(kimchi, larger, brita));
+        var hints = prices.view(groups);
+
+        var kimchiHint = hints.get(kimchi.id());
+        assertEquals(Instant.parse("2026-11-24T09:52:37Z"), kimchiHint.history().lowestAt());
+        assertEquals(0, new BigDecimal("2091").compareTo(kimchiHint.history().previousLow()));
+        assertTrue(kimchiHint.archived().stream().anyMatch(price ->
+                price.url().equals("https://whatdeal.kr/share/ppomppu_741887")
+                        && price.amount().compareTo(new BigDecimal("19930")) == 0
+                        && price.payment().equals("결제 조건 미표기")));
+        assertNull(hints.get(larger.id()).history());
+        assertTrue(hints.get(larger.id()).archived().isEmpty());
+        var filters = hints.get(brita.id());
+        assertNull(filters.history());
+        assertTrue(filters.archived().stream().anyMatch(price -> price.payment().equals("T멤버십·카카오페이")
+                && price.amount().compareTo(new BigDecimal("18150")) == 0));
+
+        prices.capture(List.of(kimchi), NOW);
+        var persisted = data.read("price-history.json", DealPrices.Saved.class);
+        assertEquals(List.of(kimchi.id()), persisted.observations().stream().map(DealPrices.Observation::postId).toList());
+        var reloaded = new DealPrices(data, mapper, Clock.fixed(NOW, ZoneOffset.UTC), false);
+        assertEquals(hints, reloaded.view(groups));
     }
 
     private static DealPrices.Comparison comparison(String currentTitle, String earlierTitle) {

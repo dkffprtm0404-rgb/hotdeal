@@ -8,6 +8,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Service;
 @Service
 class RadarService {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RadarService.class);
     private static final Duration AUTO_INTERVAL = Duration.ofMinutes(3);
     private static final Duration MANUAL_INTERVAL = Duration.ofMinutes(1);
     private static final Duration RETENTION = Duration.ofHours(72);
@@ -27,6 +30,7 @@ class RadarService {
     record Cache(int format, List<DealPost> posts, Instant checkedAt) {}
 
     private final WhatDealFeed feed;
+    private final DealbagoFeed dealbago;
     private final LocalData data;
     private final DealPrices prices;
     private final Clock clock;
@@ -41,9 +45,10 @@ class RadarService {
     private String error;
     private String cacheError;
 
-    RadarService(WhatDealFeed feed, LocalData data, DealPrices prices, Clock clock,
+    RadarService(WhatDealFeed feed, DealbagoFeed dealbago, LocalData data, DealPrices prices, Clock clock,
                  @Value("${hotdeal.auto-refresh:true}") boolean autoRefresh) {
         this.feed = feed;
+        this.dealbago = dealbago;
         this.data = data;
         this.prices = prices;
         this.clock = clock;
@@ -94,6 +99,13 @@ class RadarService {
             var merged = new LinkedHashMap<String, DealPost>();
             for (var post : previous) merged.put(post.id(), post);
             for (var post : feed.read()) merged.put(post.id(), post);
+            try {
+                for (var post : dealbago.read(clock.instant().minus(RETENTION))) {
+                    merged.putIfAbsent(post.id(), post);
+                }
+            } catch (IOException failure) {
+                LOG.warn("딜바고 RSS 확인 실패 ({})", failure.getMessage());
+            }
             var refreshedAt = clock.instant();
             var fresh = recent(List.copyOf(merged.values()), refreshedAt);
             var grouped = DealGroups.combine(fresh);

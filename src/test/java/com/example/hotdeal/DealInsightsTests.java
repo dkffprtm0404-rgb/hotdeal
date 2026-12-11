@@ -49,6 +49,98 @@ class DealInsightsTests {
     }
 
     @Test
+    void comparesTheRecordedLowAndTheLatestEligiblePriceIndependently() {
+        var current = DealPrices.observe(post("81", "SSD 2TB", "4,980원", "무료", TIME));
+        var lowest = DealPrices.observe(post("82", "SSD 2TB", "4,980원", "무료", TIME.minus(Duration.ofDays(17))));
+        var recent = DealPrices.observe(post("83", "SSD 2TB", "5,990원", "무료", TIME.minus(Duration.ofDays(2))));
+        var repost = DealPrices.observe(post("84", "SSD 2TB", "4,980원", "무배", TIME.minus(Duration.ofHours(2))));
+        var otherSize = DealPrices.observe(post("85", "SSD 1TB", "3,000원", "무료", TIME.minus(Duration.ofHours(1))));
+        var result = DealPrices.compare(current, List.of(recent, otherSize, lowest, repost));
+
+        assertEquals("MATCH", result.position());
+        assertEquals(lowest.postedAt(), result.lowestAt());
+        var payload = mapper.valueToTree(result);
+        assertTrue(payload.hasNonNull("changeFromLowest"));
+        assertEquals(0, payload.path("changeFromLowest").path("amount").asInt());
+        assertEquals(5990, payload.path("recent").path("amount").asInt());
+        assertEquals(-1010, payload.path("recent").path("change").path("amount").asInt());
+        assertEquals(-16.9, payload.path("recent").path("change").path("percent").asDouble());
+    }
+
+    @Test
+    void limitsTheRecentReferenceToThirtyDaysAndHandlesAFreePreviousPrice() {
+        var current = DealPrices.observe(post("86", "SSD 2TB", "1,000원", "무료", TIME));
+        var old = DealPrices.observe(post("87", "SSD 2TB", "무료", "무료", TIME.minus(Duration.ofDays(31))));
+        var payload = mapper.valueToTree(DealPrices.compare(current, List.of(old)));
+        assertTrue(payload.hasNonNull("changeFromLowest"));
+        assertFalse(payload.hasNonNull("recent"));
+        assertEquals(1000, payload.path("changeFromLowest").path("amount").asInt());
+        assertFalse(payload.path("changeFromLowest").hasNonNull("percent"));
+    }
+
+    @Test
+    void findsAnEarlierFebruaryPriceAndIncludesTheOneYearBoundary() {
+        var current = DealPrices.observe(post("91", "SSD 2TB", "19,914원", "무료", TIME));
+        var february = DealPrices.observe(post("92", "SSD 2TB", "15,680원", "무료",
+                Instant.parse("2026-02-26T03:00:00Z")));
+        var boundary = Instant.parse("2025-11-30T05:00:00Z");
+        var atOneYear = DealPrices.observe(post("93", "SSD 2TB", "16,000원", "무료", boundary));
+        var overOneYear = DealPrices.observe(post("94", "SSD 2TB", "5,000원", "무료", boundary.minusSeconds(1)));
+        var history = DealPrices.compare(current, List.of(overOneYear, atOneYear, february));
+        assertNotNull(history);
+        assertEquals(february.postedAt(), history.lowestAt());
+        assertEquals(new BigDecimal("15680"), history.previousLow());
+        assertEquals(new BigDecimal("27.0"), history.changeFromLowest().percent());
+        assertEquals("ABOVE", history.position());
+        assertEquals(2, history.observedDays());
+        assertNull(history.recent());
+    }
+
+    @Test
+    void comparesTheSameItemPerSetAcrossQuantitiesAndIncludesShipping() {
+        var current = DealPrices.observe(post("95", "명장 김치찌개 250g 3세트", "21,870원", "무료", TIME));
+        var previous = DealPrices.observe(post("96", "명장 김치찌개 250g × 2세트", "14,020원", "2,000원",
+                Instant.parse("2026-11-07T05:00:00Z")));
+        var differentFlavor = DealPrices.observe(post("97", "명장 김치찌개 매운맛 250g 2세트", "5,000원", "무료",
+                TIME.minus(Duration.ofDays(1))));
+        var mixedDeal = DealPrices.observe(post("98", "명장 김치찌개 250g 1+1 2세트", "4,000원", "무료",
+                TIME.minus(Duration.ofDays(1))));
+        var history = DealPrices.compare(current, List.of(differentFlavor, previous, mixedDeal));
+        assertNotNull(history);
+        assertEquals(0, new BigDecimal("8010").compareTo(history.previousLow()));
+        assertEquals(new BigDecimal("-9.0"), history.changeFromLowest().percent());
+        assertTrue(history.shippingIncluded());
+        var payload = mapper.valueToTree(history);
+        assertEquals(7290, payload.path("currentAmount").asInt());
+        assertEquals("세트", payload.path("lowestPack").path("unit").asText());
+        assertEquals(2, payload.path("lowestPack").path("count").asInt());
+        assertEquals(16020, payload.path("lowestPack").path("total").asInt());
+    }
+
+    @Test
+    void comparesRepeatingUnitPricesExactlyAndNormalizesCountSuffix() {
+        var current = DealPrices.observe(post("99", "고소한 과자 60g 3봉", "10,000원", "무료", TIME));
+        var earlier = DealPrices.observe(post("100", "고소한 과자 60g x 6봉입", "20,000원", "무배",
+                TIME.minus(Duration.ofHours(2))));
+        var history = DealPrices.compare(current, List.of(earlier));
+        assertNotNull(history);
+        assertEquals("MATCH", history.position());
+        assertEquals(0, history.changeFromLowest().amount().signum());
+    }
+
+    @Test
+    void keepsModelNumbersOutOfTheWrittenBundleCount() {
+        var current = DealPrices.observe(post("101", "삼성 갤럭시 버즈4 2개", "200,000원", "무료", TIME));
+        var earlier = DealPrices.observe(post("102", "Samsung Galaxy Buds4 1개", "100,000원", "무료",
+                TIME.minus(Duration.ofDays(2))));
+        var history = DealPrices.compare(current, List.of(earlier));
+        assertNotNull(history);
+        assertEquals(2, history.currentPack().count());
+        assertEquals(1, history.lowestPack().count());
+        assertEquals("MATCH", history.position());
+    }
+
+    @Test
     void convertsUsingDatedReferenceRates() {
         var rates = DealPrices.parseRates(mapper.readTree("""
                 [
