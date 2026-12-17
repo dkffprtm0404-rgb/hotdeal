@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f5f4">
+  <title th:text="${product == null ? '중고 상품 · 핫딜 레이더' : product.name + ' 중고 매물 · 핫딜 레이더'}">중고 상품 · 핫딜 레이더</title>
+  <link rel="stylesheet" th:href="@{/styles.css}">
+</head>
+<body class="used-surface">
+  <header class="topbar used-topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" th:href="@{/}" aria-label="핫딜 레이더 홈">
+        <span class="brand-mark" aria-hidden="true"><i></i></span>
+        <span>핫딜 레이더</span>
+      </a>
+      <nav class="site-tabs" aria-label="서비스">
+        <a th:href="@{/}">핫딜</a>
+        <a th:href="@{/used}" aria-current="page">중고</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell used-page">
+    <th:block th:if="${product == null}">
+      <header class="used-intro">
+        <div>
+          <h1>중고 상품</h1>
+          <p class="used-muted">당근·번개장터·중고나라 매물을 상품별로 비교해 보세요.</p>
+        </div>
+        <form class="used-search" role="search" th:action="@{/used}" method="get">
+          <input type="hidden" name="kind" th:value="${kind}" th:if="${!kind.isEmpty()}">
+          <input type="hidden" name="sort" th:value="${sort}" th:if="${sort == 'price'}">
+          <label class="search" for="used-search">
+            <span class="search-icon" aria-hidden="true"></span>
+            <span class="sr-only">중고 상품명 또는 모델명</span>
+            <input id="used-search" name="q" type="search" maxlength="100" placeholder="상품명 또는 모델명" th:value="${search}">
+          </label>
+          <button type="submit" class="button button-primary">검색</button>
+        </form>
+      </header>
+      <div class="used-catalog-controls">
+        <nav class="used-chips" aria-label="중고 품목">
+          <a th:href="@{/used(q=${search},sort=${sort})}" th:attr="aria-current=${kind.isEmpty() ? 'page' : null}">전체</a>
+          <a th:each="entry : ${kinds}" th:href="@{/used(q=${search},kind=${entry},sort=${sort})}"
+             th:attr="aria-current=${kind == entry ? 'page' : null}" th:text="${entry}"></a>
+        </nav>
+      </div>
+      <div class="used-results-heading">
+        <p th:text="${'상품 ' + products.size() + '개'}">상품 0개</p>
+        <nav class="used-sort" aria-label="상품 정렬">
+          <a th:href="@{/used(q=${search},kind=${kind},sort='latest')}" th:attr="aria-current=${sort == 'latest' ? 'page' : null}">최근 등록순</a>
+          <a th:href="@{/used(q=${search},kind=${kind},sort='price')}" th:attr="aria-current=${sort == 'price' ? 'page' : null}">낮은 가격순</a>
+        </nav>
+      </div>
+      <p class="panel used-empty" th:if="${#lists.isEmpty(products)}">검색에 맞는 상품이 없어요.</p>
+      <ul class="used-catalog" th:unless="${#lists.isEmpty(products)}">
+        <li th:each="card : ${products}">
+          <a class="panel used-card" th:href="@{/used/{id}(id=${card.product.id})}">
+            <div class="used-art" th:classappend="${card.product.photo == null ? 'used-art-label' : ''}">
+              <img th:if="${card.product.photo != null}" th:src="@{/used-media/{file}(file=${card.product.photo})}"
+                   alt="" loading="lazy" decoding="async">
+              <span th:if="${card.product.photo == null}" th:text="${card.product.query}" aria-hidden="true"></span>
+            </div>
+            <div class="used-card-body">
+              <p class="used-muted" th:text="${card.product.kind}"></p>
+              <h2 th:text="${card.product.name}"></h2>
+              <div class="used-card-foot">
+                <p th:if="${card.lowest != null}" class="used-price">
+                  <span>조회 최저가</span>
+                  <strong th:text="${#numbers.formatInteger(card.lowest, 1, 'COMMA') + '원'}"></strong>
+                </p>
+                <p th:if="${card.lowest == null}" class="used-muted" th:text="${card.count == null ? '가격 미확인' : '매물 없음'}"></p>
+                <p class="used-card-meta" th:if="${card.count != null}">
+                  <strong th:text="${'매물 ' + card.count + '건'}"></strong>
+                  <span th:text="${card.basis}"></span>
+                </p>
+              </div>
+            </div>
+          </a>
+        </li>
+      </ul>
+      <details class="used-credits" id="used-photo-credits">
+        <summary>상품 사진 출처</summary>
+        <ul>
+          <li><a href="https://commons.wikimedia.org/wiki/File:PlayStation_5_Pro_no_disc_drive.jpg">PS5 Pro · BeatEmUps</a> · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></li>
+          <li><a href="https://commons.wikimedia.org/wiki/File:Nintendo_Switch_2_console_in_handheld_mode.png">스위치 2 · AOMAF2024</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a></li>
+          <li><a href="https://commons.wikimedia.org/wiki/File:IPhone_15_Pro_-_2.jpg">아이폰 15 프로 · Kyu3</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · 축소 이미지</li>
+          <li><a href="https://www.flickr.com/photos/thebetterday4u/52436931175/">WH-1000XM5 · HS You</a> · <a href="https://creativecommons.org/licenses/by-nd/2.0/">CC BY-ND 2.0</a></li>
+        </ul>
+      </details>
+    </th:block>
+
+    <th:block th:if="${product != null}">
+      <a class="used-back" th:href="@{/used}">← 중고 상품 목록</a>
+      <section class="panel used-summary" aria-labelledby="used-product-name">
+        <div class="used-art used-detail-art" th:classappend="${product.photo == null ? 'used-art-label' : ''}">
+          <img th:if="${product.photo != null}" th:src="@{/used-media/{file}(file=${product.photo})}" alt="" decoding="async">
+          <span th:if="${product.photo == null}" th:text="${product.query}" aria-hidden="true"></span>
+        </div>
+        <div class="used-summary-body">
+          <p class="used-muted" th:text="${product.kind}"></p>
+          <h1 id="used-product-name" th:text="${product.name}"></h1>
+          <div class="used-highlight">
+            <p class="used-price">
+              <span>조회 최저가</span>
+              <strong th:if="${lowest != null}" th:text="${#numbers.formatInteger(lowest, 1, 'COMMA') + '원'}"></strong>
+              <strong class="used-price-unavailable" th:if="${lowest == null}">가격 미확인</strong>
+            </p>
+            <dl class="used-summary-stats" th:if="${lowest != null}">
+              <div>
+                <dt>등록가 중앙값</dt>
+                <dd th:text="${#numbers.formatInteger(median, 1, 'COMMA') + '원'}"></dd>
+              </div>
+              <div>
+                <dt>비교 매물</dt>
+                <dd th:text="${listingCount + '건'}"></dd>
+              </div>
+            </dl>
+          </div>
+          <p class="used-summary-source" th:if="${!basis.isEmpty()}">
+            <span th:text="${basis}"></span>
+            <a th:if="${publishedPage != null}" th:href="${publishedPage}" target="_blank" rel="noopener noreferrer">자리요 공개 시세</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="panel used-listings" aria-labelledby="used-listings-title">
+        <header class="used-listings-header">
+          <div class="used-listings-heading">
+            <div class="used-section-title">
+              <h2 id="used-listings-title">중고 매물</h2>
+              <span class="used-muted" th:text="${offers.size() + '건'}"></span>
+            </div>
+            <nav class="used-sort" aria-label="매물 정렬">
+              <a th:href="@{/used/{id}(id=${product.id},market=${market},sort='latest')}"
+                 th:attr="aria-current=${sort == 'latest' ? 'page' : null}">최신순</a>
+              <a th:href="@{/used/{id}(id=${product.id},market=${market},sort='price')}"
+                 th:attr="aria-current=${sort == 'price' ? 'page' : null}">낮은 가격순</a>
+            </nav>
+          </div>
+          <nav class="used-chips" aria-label="중고 장터">
+            <a th:href="@{/used/{id}(id=${product.id},sort=${sort})}"
+               th:attr="aria-current=${market.isEmpty() ? 'page' : null}">전체</a>
+            <a th:each="source : ${sources}" th:href="@{/used/{id}(id=${product.id},market=${source.market.key()},sort=${sort})}"
+               th:classappend="${source.market.key()}"
+               th:attr="aria-current=${market == source.market.key() ? 'page' : null}">
+              <span class="used-market-dot" aria-hidden="true"></span>
+              <span th:text="${source.market.label()}"></span><span class="count" th:if="${source.ready()}" th:text="${source.offers.size()}"></span>
+            </a>
+          </nav>
+        </header>
+
+        <p class="used-empty" th:if="${#lists.isEmpty(offers)}" th:text="${emptyMessage}"></p>
+        <ul class="used-offers" th:unless="${#lists.isEmpty(offers)}">
+          <li th:each="offer : ${offers}">
+            <a class="used-offer" th:href="${offer.url}" target="_blank" rel="noopener noreferrer">
+              <div>
+                <div class="used-offer-meta">
+                  <span class="used-market-label" th:classappend="${offer.market.key()}">
+                    <i class="used-market-dot" aria-hidden="true"></i><span th:text="${offer.market.label()}"></span>
+                  </span>
+                  <span th:unless="${offer.condition.isEmpty()}" th:text="${offer.condition}"></span>
+                  <time th:if="${offer.postedAt != null}" th:datetime="${offer.postedAt}" th:text="${offer.postedLabel()}"></time>
+                </div>
+                <strong class="used-offer-title" th:text="${offer.title}"></strong>
+              </div>
+              <div class="used-offer-end">
+                <strong class="used-offer-price" th:text="${#numbers.formatInteger(offer.price, 1, 'COMMA') + '원'}"></strong>
+                <span class="used-original-link">원문 보기 <span aria-hidden="true">↗</span></span>
+              </div>
+            </a>
+          </li>
+        </ul>
+      </section>
+      <footer class="footer used-footer">
+        <span>기준일 이후의 판매 상태와 가격은 장터 원문에서 확인해 주세요.</span>
+        <a th:if="${product.photo != null}" th:href="@{/used#used-photo-credits}">상품 사진 출처</a>
+      </footer>
+    </th:block>
+  </main>
+</body>
+</html>

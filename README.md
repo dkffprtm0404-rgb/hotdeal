@@ -29,6 +29,56 @@ Java 21이 설정된 터미널에서는 프로젝트 폴더에서 다음과 같�
 
 서버는 왓딜 RSS를 3분마다 조회하고, 딜바고 RSS에서 펨코 원문이 확인된 새 글을 보완합니다. 같은 펨코 글 번호가 두 곳에 있으면 왓딜 정보로 한 번 표시합니다. 왓딜 조회가 실패하면 마지막 목록을 표시합니다. [왓딜 RSS](https://whatdeal.kr/rss.xml) · [딜바고 RSS](https://dealbago.com/feed.xml)
 
+## 중고 탭
+
+상단 **중고**에서 품목이나 상품명으로 찾습니다. 상품 카드에는 사진, 확인한 매물의 최저 등록가와 건수가 표시됩니다. 상세에서 장터별로 매물을 필터링하거나 최신순·낮은 가격순으로 정렬할 수 있습니다. **원문 보기**를 누르면 장터의 개별 판매 글이 열립니다.
+
+기본 데이터는 자리요가 공개한 상품별 시세 페이지의 판매 중 표본입니다. 매물 제목, 등록가, 게시일과 장터 원문 주소를 읽어 표시합니다. 같은 모델의 매물이 3건 이상이면 등록가 중앙값의 절반 미만인 글을 비교에서 제외합니다. 조회 결과는 상품별로 5분간 보관하고, 화면에 표본 기준일을 표시합니다. [자리요 공개 시세](https://zariyo.net/used/price/)
+
+변경 사항은 IntelliJ의 **Hotdeal - Spring Boot**를 재실행한 뒤 [중고 탭](http://localhost:4319/used)에서 확인할 수 있습니다.
+
+- **번개장터 공식 상품 검색**은 발급받은 `HOTDEAL_USED_BUNJANG_ACCESS_KEY`와 `HOTDEAL_USED_BUNJANG_SECRET_KEY`를 서버 환경에 설정해 연결합니다. [번개장터 파트너 발급 안내](https://api.bgzt.guide/) · [상품 검색 API](https://api.bgzt.guide/api-10622550)
+- **당근·중고나라·번개장터 데이터 피드**는 제공자가 공유를 허용한 HTTPS 주소를 `HOTDEAL_USED_FEED_URL`에 설정합니다. 피드에 인증이 필요하면 서버 환경에 `HOTDEAL_USED_FEED_TOKEN`을 설정합니다. 서버는 피드 주소에 `product`(상품 ID)와 `q`(검색어)를 붙여 GET으로 조회합니다. 번개장터 공식 조회에 성공하면 번개장터는 그 결과를 사용합니다.
+- 피드에서 장터 키가 생략되거나 값이 `null`이면 해당 장터의 자리요 표본을 찾아 표시합니다. 빈 배열은 피드에서 0건을 조회한 경우입니다. `checkedAt`은 피드가 매물을 조회한 시간입니다. 아래 응답은 형식 설명용입니다.
+
+~~~json
+{
+  "checkedAt": "2026-12-17T03:00:00Z",
+  "markets": {
+    "daangn": [],
+    "bunjang": [],
+    "joongna": [
+      {
+        "title": "PS5 Pro 풀박스",
+        "price": 1200000,
+        "currency": "KRW",
+        "status": "SELLING",
+        "url": "https://web.joongna.com/product/123456",
+        "postedAt": "2026-12-17T02:40:00Z",
+        "condition": "개봉"
+      }
+    ]
+  }
+}
+~~~
+
+초기 목록에는 PS5 Pro, 닌텐도 스위치 2, 아이폰 15 프로, 소니 WH-1000XM5, 핫토이 존 윅 MMS832가 들어 있습니다. 목록을 바꾸려면 `.data/used-products.json`에 상품 배열을 저장한 뒤 서버를 다시 실행합니다. `aliases`는 같은 모델의 다른 이름, `exclude`는 주변기기나 다른 에디션을 걸러낼 단어입니다. `pricePage`에는 자리요 공개 시세 주소의 마지막 경로를, `photo`에는 `src/main/resources/static/used-media/`에 포함된 사진 파일명을 넣을 수 있습니다.
+
+~~~json
+[
+  {
+    "id": "ps5-pro",
+    "name": "소니 플레이스테이션 5 프로",
+    "kind": "게임기",
+    "query": "PS5 Pro",
+    "aliases": ["플스5프로", "플레이스테이션5프로"],
+    "exclude": ["프로야구", "거치대", "수직스탠드", "30주년"],
+    "pricePage": "플스5-프로",
+    "photo": "ps5-pro.jpg"
+  }
+]
+~~~
+
 ## 테스트 및 JAR 빌드
 
 ~~~powershell

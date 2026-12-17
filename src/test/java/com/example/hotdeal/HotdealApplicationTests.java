@@ -23,7 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"hotdeal.auto-refresh=false", "hotdeal.public-host=radar.example.test"})
+        properties = {"hotdeal.auto-refresh=false", "hotdeal.public-host=radar.example.test", "hotdeal.used.feed-url=",
+                "hotdeal.used.bunjang-access-key=", "hotdeal.used.bunjang-secret-key=", "hotdeal.used.published-prices=false"})
 class HotdealApplicationTests {
 
     @TempDir
@@ -48,6 +49,8 @@ class HotdealApplicationTests {
             assertTrue(page.body().contains("반응 좋은 딜"));
             assertTrue(page.body().contains("생활잡화 숨기기"));
             assertTrue(page.body().contains("상태·댓글 확인"));
+            assertTrue(page.body().contains("href=\"/used\""));
+            assertFalse(page.body().contains("중고 매물"));
             var policy = page.headers().firstValue("Content-Security-Policy").orElseThrow();
             var imageSources = Arrays.stream(policy.split(";")).map(String::strip)
                     .filter(directive -> directive.startsWith("img-src ")).findFirst().orElseThrow()
@@ -57,6 +60,7 @@ class HotdealApplicationTests {
                     "https://i1.ruliweb.com/ori/", "https://i2.ruliweb.com/ori/", "https://i3.ruliweb.com/ori/",
                     "https://edgio.clien.net/F01/"), Set.of(imageSources.split(" ")));
             assertTrue(policy.contains("default-src 'self';"));
+            assertFalse(policy.contains("zariyo.net"));
 
             var browserModule = client.send(request("/app.mjs").GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, browserModule.statusCode());
@@ -99,6 +103,19 @@ class HotdealApplicationTests {
         for (var path : Set.of("/app.mjs", "/alerts.mjs", "/styles.css")) {
             assertEquals(200, status(exchange("GET", path, publicHost, forwarded)));
         }
+        var usedCatalog = exchange("GET", "/used", publicHost, forwarded);
+        assertEquals(200, status(usedCatalog));
+        assertTrue(usedCatalog.contains("href=\"/used/ps5-pro\""));
+        assertTrue(usedCatalog.contains("src=\"/used-media/ps5-pro.jpg\""));
+        assertEquals(200, status(exchange("HEAD", "/used-media/ps5-pro.jpg", publicHost, forwarded)));
+        assertEquals(403, status(exchange("POST", "/used-media/ps5-pro.jpg", publicHost, forwarded)));
+        var usedDetail = exchange("GET", "/used/ps5-pro", publicHost, forwarded);
+        assertEquals(200, status(usedDetail));
+        assertTrue(usedDetail.contains("중고 매물"));
+        assertTrue(usedDetail.contains("아직 공개 시세에서 이 상품의 매물을 확인하지 못했어요."));
+        assertFalse(usedDetail.contains("<iframe"));
+        assertFalse(usedDetail.contains("frame-src https://zariyo.net"));
+        assertEquals(403, status(exchange("POST", "/used/ps5-pro", publicHost, forwarded)));
 
         try (HttpClient client = HttpClient.newHttpClient()) {
             var keyword = request("/api/keywords").header("Content-Type", "application/json")

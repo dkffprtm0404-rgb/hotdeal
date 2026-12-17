@@ -39,6 +39,7 @@ class HotdealController {
     @GetMapping("/")
     String index(Model model, @RequestAttribute(name = LoopbackFilter.PUBLIC_VIEW, required = false) Boolean publicView) {
         model.addAttribute("publicView", Boolean.TRUE.equals(publicView));
+        model.addAttribute("usedTabAvailable", true);
         return "index";
     }
 

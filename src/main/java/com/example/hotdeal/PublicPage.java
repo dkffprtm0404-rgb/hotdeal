@@ -21,12 +21,17 @@ final class PublicPage {
     record Response(int status, String body, String location, String retryAfter) {}
 
     static Response read(URI address, int maxBytes, String accept) throws IOException {
+        return read(address, maxBytes, accept, null);
+    }
+
+    static Response read(URI address, int maxBytes, String accept, String authorization) throws IOException {
         var connection = (HttpURLConnection) address.toURL().openConnection();
         connection.setConnectTimeout(2_000);
         connection.setReadTimeout(3_000);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("User-Agent", "HotdealRadar/1.1 (local deal reader)");
         connection.setRequestProperty("Accept", accept);
+        if (authorization != null) connection.setRequestProperty("Authorization", authorization);
         try {
             int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) {

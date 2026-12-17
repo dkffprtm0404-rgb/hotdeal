@@ -27,6 +27,10 @@
         </button>
       </div>
     </div>
+    <nav class="shell site-tabs" aria-label="서비스">
+      <a href="/" th:href="@{/}" aria-current="page">핫딜</a>
+      <a href="/used" th:href="@{/used}" th:if="${usedTabAvailable == true}">중고</a>
+    </nav>
   </header>
 
   <main class="shell">

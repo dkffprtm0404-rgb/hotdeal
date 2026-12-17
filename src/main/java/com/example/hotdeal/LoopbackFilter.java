@@ -16,7 +16,9 @@ class LoopbackFilter extends OncePerRequestFilter {
 
     static final String PUBLIC_VIEW = "publicView";
     private static final Set<String> PUBLIC_ROUTES =
-            Set.of("/", "/api/deals", "/app.mjs", "/alerts.mjs", "/styles.css", "/favicon.ico");
+            Set.of("/", "/used", "/api/deals", "/app.mjs", "/alerts.mjs", "/styles.css", "/favicon.ico");
+    private static final String USED_DETAIL = "/used/";
+    private static final String USED_MEDIA = "/used-media/";
     private static final String CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' "
             + DealEvidence.imageSources() + "; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'";
     private final String publicHost;
@@ -30,11 +32,14 @@ class LoopbackFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         var host = request.getServerName();
         var method = request.getMethod();
+        var path = request.getRequestURI();
+        var usedDetail = path.startsWith(USED_DETAIL) && UsedMarket.validId(path.substring(USED_DETAIL.length()));
+        var usedPhoto = path.startsWith(USED_MEDIA) && UsedMarket.validPhoto(path.substring(USED_MEDIA.length()));
         var forwarded = request.getHeader("Forwarded") != null || request.getHeader("X-Forwarded-For") != null
                 || request.getHeader("X-Forwarded-Host") != null || request.getHeader("X-Forwarded-Proto") != null;
         var local = !forwarded && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host));
         if (!local && (publicHost.isEmpty() || !publicHost.equalsIgnoreCase(host)
-                || !("GET".equals(method) || "HEAD".equals(method)) || !PUBLIC_ROUTES.contains(request.getRequestURI()))) {
+                || !("GET".equals(method) || "HEAD".equals(method)) || !(PUBLIC_ROUTES.contains(path) || usedDetail || usedPhoto))) {
             response.sendError(HttpServletResponse.SC_FORBIDDEN);
             return;
         }
@@ -51,7 +56,7 @@ class LoopbackFilter extends OncePerRequestFilter {
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Referrer-Policy", "no-referrer");
         response.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
-        if (request.getRequestURI().startsWith("/api/")) response.setHeader("Cache-Control", "no-store");
+        if (path.startsWith("/api/") || path.equals("/used") || usedDetail) response.setHeader("Cache-Control", "no-store");
         chain.doFilter(request, response);
     }
 }
