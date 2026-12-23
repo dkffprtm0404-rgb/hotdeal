@@ -2,9 +2,11 @@ package com.example.hotdeal;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.CookieManager;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -25,16 +27,52 @@ final class PublicPage {
     }
 
     static Response read(URI address, int maxBytes, String accept, String authorization) throws IOException {
+        return request(address, maxBytes, accept, authorization, null, null, 3_000);
+    }
+
+    static Response read(URI address, int maxBytes, String accept, int readTimeoutMillis, CookieManager cookies) throws IOException {
+        return request(address, maxBytes, accept, null, null, null, readTimeoutMillis, cookies);
+    }
+
+    static Response post(URI address, int maxBytes, String contentType, String authorization, String body) throws IOException {
+        return post(address, maxBytes, contentType, authorization, body, 3_000);
+    }
+
+    static Response post(URI address, int maxBytes, String contentType, String authorization, String body,
+                         int readTimeoutMillis) throws IOException {
+        return request(address, maxBytes, "application/json", authorization, contentType, body, readTimeoutMillis);
+    }
+
+    private static Response request(URI address, int maxBytes, String accept, String authorization,
+                                    String contentType, String body, int readTimeoutMillis) throws IOException {
+        return request(address, maxBytes, accept, authorization, contentType, body, readTimeoutMillis, null);
+    }
+
+    private static Response request(URI address, int maxBytes, String accept, String authorization,
+                                    String contentType, String body, int readTimeoutMillis, CookieManager cookies) throws IOException {
         var connection = (HttpURLConnection) address.toURL().openConnection();
         connection.setConnectTimeout(2_000);
-        connection.setReadTimeout(3_000);
+        connection.setReadTimeout(readTimeoutMillis);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("User-Agent", "HotdealRadar/1.1 (local deal reader)");
         connection.setRequestProperty("Accept", accept);
         if (authorization != null) connection.setRequestProperty("Authorization", authorization);
         try {
+            if (cookies != null) cookies.get(address, Map.of()).forEach((key, values) ->
+                    connection.setRequestProperty(key, String.join("; ", values)));
+            if (body != null) {
+                var bytes = body.getBytes(StandardCharsets.UTF_8);
+                connection.setRequestMethod("POST");
+                connection.setRequestProperty("Content-Type", contentType);
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                try (var output = connection.getOutputStream()) {
+                    output.write(bytes);
+                }
+            }
             int status = connection.getResponseCode();
-            if (status != HttpURLConnection.HTTP_OK) {
+            if (cookies != null) cookies.put(address, connection.getHeaderFields());
+            if (status != HttpURLConnection.HTTP_OK && status != HttpURLConnection.HTTP_CREATED) {
                 return new Response(status, "", connection.getHeaderField("Location"), connection.getHeaderField("Retry-After"));
             }
             try (var input = connection.getInputStream()) {

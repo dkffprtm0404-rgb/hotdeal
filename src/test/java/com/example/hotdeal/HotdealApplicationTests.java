@@ -24,7 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"hotdeal.auto-refresh=false", "hotdeal.public-host=radar.example.test", "hotdeal.used.feed-url=",
-                "hotdeal.used.bunjang-access-key=", "hotdeal.used.bunjang-secret-key=", "hotdeal.used.published-prices=false"})
+                "hotdeal.used.bunjang-access-key=", "hotdeal.used.bunjang-secret-key=", "hotdeal.used.published-prices=false",
+                "hotdeal.used.joongna-latest=false", "hotdeal.used.apify-token="})
 class HotdealApplicationTests {
 
     @TempDir
@@ -97,25 +98,50 @@ class HotdealApplicationTests {
         var homepage = exchange("GET", "/", publicHost, forwarded);
         assertEquals(200, status(homepage));
         assertTrue(homepage.contains("data-public-view=\"true\""));
+        assertTrue(homepage.contains("data-filter=\"toss\""));
+        assertTrue(homepage.contains("id=\"toss-price-dialog\""));
         assertFalse(homepage.contains("id=\"keyword-form\""));
         assertFalse(homepage.contains("id=\"refresh\""));
         assertFalse(homepage.contains("class=\"deal-check\""));
-        for (var path : Set.of("/app.mjs", "/alerts.mjs", "/styles.css")) {
+        for (var path : Set.of("/app.mjs", "/alerts.mjs", "/used.mjs", "/styles.css")) {
             assertEquals(200, status(exchange("GET", path, publicHost, forwarded)));
         }
         var usedCatalog = exchange("GET", "/used", publicHost, forwarded);
         assertEquals(200, status(usedCatalog));
+        assertTrue(usedCatalog.contains("href=\"/styles.css?v=3\""));
+        assertEquals(200, status(exchange("GET", "/styles.css?v=3", publicHost, forwarded)));
         assertTrue(usedCatalog.contains("href=\"/used/ps5-pro\""));
+        assertTrue(usedCatalog.contains("href=\"/used/galaxy-z-flip7\""));
+        assertTrue(usedCatalog.contains("href=\"/used/wh-1000xm6\""));
+        assertTrue(usedCatalog.contains("src=\"/used-media/wh-1000xm6.jpg\""));
+        assertFalse(usedCatalog.contains("href=\"/used/wh-1000xm5\""));
+        assertFalse(usedCatalog.contains("href=\"/used/hot-toys-mms832\""));
+        assertTrue(usedCatalog.contains("src=\"/used-media/galaxy-z-flip7.jpg\""));
         assertTrue(usedCatalog.contains("src=\"/used-media/ps5-pro.jpg\""));
         assertEquals(200, status(exchange("HEAD", "/used-media/ps5-pro.jpg", publicHost, forwarded)));
+        assertEquals(200, status(exchange("HEAD", "/used-media/galaxy-z-flip7.jpg", publicHost, forwarded)));
         assertEquals(403, status(exchange("POST", "/used-media/ps5-pro.jpg", publicHost, forwarded)));
         var usedDetail = exchange("GET", "/used/ps5-pro", publicHost, forwarded);
         assertEquals(200, status(usedDetail));
         assertTrue(usedDetail.contains("중고 매물"));
+        assertTrue(usedDetail.contains("1,298,000원"));
+        assertTrue(usedDetail.contains("period=24h#used-listings"));
+        assertTrue(usedDetail.contains("24시간 이내 갱신"));
+        assertFalse(usedDetail.contains("src=\"/used.mjs\""));
         assertTrue(usedDetail.contains("아직 공개 시세에서 이 상품의 매물을 확인하지 못했어요."));
         assertFalse(usedDetail.contains("<iframe"));
         assertFalse(usedDetail.contains("frame-src https://zariyo.net"));
         assertEquals(403, status(exchange("POST", "/used/ps5-pro", publicHost, forwarded)));
+
+        var flip7Detail = exchange("GET", "/used/galaxy-z-flip7", publicHost, forwarded);
+        assertEquals(200, status(flip7Detail));
+        assertTrue(flip7Detail.contains("S급·미개봉급 매물"));
+        assertTrue(flip7Detail.contains("https://www.daangn.com/kr/buy-sell/?search=%ED%94%8C%EB%A6%BD7"));
+        assertTrue(flip7Detail.contains("https://m.bunjang.co.kr/search/products?q=%ED%94%8C%EB%A6%BD7"));
+        assertTrue(flip7Detail.contains("https://web.joongna.com/search/%ED%94%8C%EB%A6%BD7?sort=RECENT_SORT"));
+        assertTrue(flip7Detail.contains("https://zariyo.net/used/"));
+        assertFalse(flip7Detail.contains("Apify 최신 매물 조회"));
+        assertEquals(403, status(exchange("POST", "/used/galaxy-z-flip7/apify", publicHost, forwarded)));
 
         try (HttpClient client = HttpClient.newHttpClient()) {
             var keyword = request("/api/keywords").header("Content-Type", "application/json")
@@ -127,6 +153,7 @@ class HotdealApplicationTests {
         var publicFeed = exchange("GET", "/api/deals?view=latest", publicHost, forwarded);
         assertEquals(200, status(publicFeed));
         assertTrue(publicFeed.contains("\"browseDeals\""));
+        assertTrue(publicFeed.contains("\"tossDeals\""));
         assertFalse(publicFeed.contains("로컬 조회 테스트"));
         assertTrue(exchange("GET", "/api/deals", "127.0.0.1", "").contains("로컬 조회 테스트"));
 
@@ -136,6 +163,10 @@ class HotdealApplicationTests {
         assertEquals(403, status(exchange("GET", "/api/deals", "unknown.example.test", "")));
         assertEquals(403, status(exchange("GET", "/api/deals", "localhost", forwarded)));
         assertEquals(403, status(exchange("GET", "/api/keywords", publicHost, forwarded)));
+        assertEquals(404, status(exchange("GET", "/api/toss/999/history", publicHost, forwarded)));
+        assertEquals(404, status(exchange("GET", "/api/toss/999/purchase", publicHost, forwarded)));
+        assertEquals(403, status(exchange("POST", "/api/toss/999/purchase", publicHost, forwarded)));
+        assertEquals(403, status(exchange("GET", "/api/toss/not-a-product/history", publicHost, forwarded)));
     }
 
     private String exchange(String method, String path, String host, String headers) throws Exception {

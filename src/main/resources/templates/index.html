@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#f2f5f4">
   <meta name="description" content="퀘이사존 등 여섯 커뮤니티의 핫딜을 모아 보는 핫딜 레이더">
   <title>핫딜 레이더</title>
-  <link rel="stylesheet" href="/styles.css" th:href="@{/styles.css}">
-  <script type="module" src="/app.mjs" th:src="@{/app.mjs}"></script>
+  <link rel="stylesheet" href="/styles.css?v=toss-sharelink" th:href="@{/styles.css(v='toss-sharelink')}">
+  <script type="module" src="/app.mjs?v=mixed-recommendations" th:src="@{/app.mjs(v='mixed-recommendations')}"></script>
 </head>
 <body th:attr="data-public-view=${publicView}">
   <header class="topbar">
@@ -67,11 +67,13 @@
             <button type="button" data-filter="ppomppu" aria-pressed="false">뽐뿌 <span class="count">0</span></button>
             <button type="button" data-filter="ruliweb" aria-pressed="false">루리웹 <span class="count">0</span></button>
             <button type="button" data-filter="clien" aria-pressed="false">클리앙 <span class="count">0</span></button>
+            <button type="button" data-filter="toss" aria-pressed="false">토스 하루특가 <span class="count">0</span></button>
             <button type="button" data-filter="arca-only" aria-pressed="false">아카라이브 단독 <span class="count">0</span></button>
             <button type="button" data-filter="cross-posted" aria-pressed="false">교차 게시 <span class="count">0</span></button>
             <button type="button" data-filter="watching" aria-pressed="false" th:unless="${publicView}">관심 상품 <span class="count">0</span></button>
             <button type="button" data-filter="recommended" aria-pressed="false">반응 좋은 딜 <span class="count">0</span></button>
           </div>
+          <p class="toss-affiliate-note" id="toss-affiliate-feed" th:if="${tossAffiliate}" th:text="${tossAffiliate}" hidden></p>
           <div class="feed-options" role="group" aria-label="핫딜 숨기기">
             <label>품목
               <select id="category">
@@ -122,6 +124,7 @@
             <h2 id="history-title">최근 알림 <span id="unread" class="unread" hidden></span></h2>
             <button class="text-button" id="mark-read" type="button" hidden>모두 읽음</button>
           </div>
+          <p class="toss-affiliate-note" id="toss-affiliate-alerts" th:if="${tossAffiliate}" th:text="${tossAffiliate}" hidden></p>
           <div class="empty-history" id="empty-history">
             <span class="list-icon" aria-hidden="true"><i></i><i></i><i></i></span>
             <p>아직 새 알림이 없습니다.</p>
@@ -132,8 +135,8 @@
     </div>
 
     <footer class="footer">
-      <span>데이터 제공 <a href="https://whatdeal.kr/rss.xml" target="_blank" rel="noopener noreferrer">왓딜 RSS</a> · <a href="https://dealbago.com/feed.xml" target="_blank" rel="noopener noreferrer">딜바고 RSS</a></span>
-      <span>가격과 실제 재고는 게시글 원문에서 확인하세요.</span>
+      <span>데이터 제공 <a href="https://whatdeal.kr/rss.xml" target="_blank" rel="noopener noreferrer">왓딜 RSS</a> · <a href="https://dealbago.com/feed.xml" target="_blank" rel="noopener noreferrer">딜바고 RSS</a><th:block th:unless="${publicView}"> · <a href="https://dealbago.com/toss" target="_blank" rel="noopener noreferrer">딜바고 토스 특가</a></th:block></span>
+      <span>가격과 실제 재고는 원문에서 확인하세요.</span>
     </footer>
   </main>
 
@@ -168,6 +171,65 @@
       <time class="deal-time"></time>
     </li>
   </template>
+
+  <dialog class="toss-price-dialog" id="toss-price-dialog" aria-labelledby="toss-price-product" closedby="any">
+    <header class="toss-price-header">
+      <div>
+        <p>토스쇼핑 가격 이력</p>
+        <h2 id="toss-price-product"></h2>
+      </div>
+      <form method="dialog"><button class="toss-price-control" type="submit" autofocus>닫기</button></form>
+    </header>
+    <div class="toss-price-body">
+      <p class="toss-price-status" id="toss-price-status" role="status" hidden></p>
+      <div id="toss-price-data" hidden>
+        <section class="toss-price-summary" aria-label="관측 가격 요약">
+          <div class="toss-price-current">
+            <span>최근 관측가</span>
+            <strong id="toss-price-latest"></strong>
+            <p class="toss-price-change" id="toss-price-change" hidden></p>
+          </div>
+          <dl class="toss-price-stats">
+            <div><dt>기록상 최저</dt><dd id="toss-price-low"></dd></div>
+            <div><dt>기록상 최고</dt><dd id="toss-price-high"></dd></div>
+          </dl>
+        </section>
+        <section class="toss-price-figure" aria-labelledby="toss-price-trend">
+          <div class="toss-price-toolbar">
+            <div>
+              <h3 id="toss-price-trend">가격 추이</h3>
+              <p id="toss-price-period"></p>
+            </div>
+            <div class="toss-price-navigation" role="group" aria-label="관측일 선택">
+              <button class="toss-price-control" id="toss-price-previous" type="button" aria-label="이전 관측일">‹</button>
+              <output>
+                <time id="toss-price-selected-date"></time>
+                <strong id="toss-price-selected"></strong>
+              </output>
+              <button class="toss-price-control" id="toss-price-next" type="button" aria-label="다음 관측일">›</button>
+            </div>
+          </div>
+          <canvas id="toss-price-chart" tabindex="0" role="slider" aria-label="가격 차트의 관측일"
+                  aria-valuemin="1" aria-valuemax="1" aria-valuenow="1"></canvas>
+        </section>
+        <details class="toss-price-records" id="toss-price-records">
+          <summary><span>날짜별 기록</span><span id="toss-price-count"></span></summary>
+          <table>
+            <caption class="sr-only">날짜별 토스쇼핑 가격 기록</caption>
+            <thead><tr><th scope="col">날짜</th><th scope="col">가격</th></tr></thead>
+            <tbody id="toss-price-rows"></tbody>
+          </table>
+        </details>
+      </div>
+    </div>
+    <footer class="toss-price-actions">
+      <div>
+        <a id="toss-price-source" target="_blank" rel="noopener noreferrer">딜바고 공개 기록</a>
+        <p class="toss-affiliate-note" th:if="${tossAffiliate}" th:text="${tossAffiliate}"></p>
+      </div>
+      <a id="toss-price-buy" target="_blank" rel="noopener noreferrer">토스쇼핑 열기</a>
+    </footer>
+  </dialog>
 
   <div class="toast" id="toast" role="status" hidden></div>
   <noscript>핫딜 목록을 보려면 JavaScript를 켜 주세요.</noscript>

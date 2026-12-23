@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f5f4">
   <title th:text="${product == null ? '중고 상품 · 핫딜 레이더' : product.name + ' 중고 매물 · 핫딜 레이더'}">중고 상품 · 핫딜 레이더</title>
-  <link rel="stylesheet" th:href="@{/styles.css}">
+  <link rel="stylesheet" th:href="@{/styles.css(v='3')}">
+  <script type="module" th:if="${refreshMillis != null && refreshMillis > 0}" th:src="@{/used.mjs}"></script>
 </head>
 <body class="used-surface">
   <header class="topbar used-topbar">
@@ -24,10 +25,7 @@
   <main class="shell used-page">
     <th:block th:if="${product == null}">
       <header class="used-intro">
-        <div>
-          <h1>중고 상품</h1>
-          <p class="used-muted">당근·번개장터·중고나라 매물을 상품별로 비교해 보세요.</p>
-        </div>
+        <h1>중고 상품</h1>
         <form class="used-search" role="search" th:action="@{/used}" method="get">
           <input type="hidden" name="kind" th:value="${kind}" th:if="${!kind.isEmpty()}">
           <input type="hidden" name="sort" th:value="${sort}" th:if="${sort == 'price'}">
@@ -45,13 +43,13 @@
           <a th:each="entry : ${kinds}" th:href="@{/used(q=${search},kind=${entry},sort=${sort})}"
              th:attr="aria-current=${kind == entry ? 'page' : null}" th:text="${entry}"></a>
         </nav>
-      </div>
-      <div class="used-results-heading">
-        <p th:text="${'상품 ' + products.size() + '개'}">상품 0개</p>
-        <nav class="used-sort" aria-label="상품 정렬">
-          <a th:href="@{/used(q=${search},kind=${kind},sort='latest')}" th:attr="aria-current=${sort == 'latest' ? 'page' : null}">최근 등록순</a>
-          <a th:href="@{/used(q=${search},kind=${kind},sort='price')}" th:attr="aria-current=${sort == 'price' ? 'page' : null}">낮은 가격순</a>
-        </nav>
+        <div class="used-results-heading">
+          <p th:text="${'상품 ' + products.size() + '개'}">상품 0개</p>
+          <nav class="used-sort" aria-label="상품 정렬">
+            <a th:href="@{/used(q=${search},kind=${kind},sort='latest')}" th:attr="aria-current=${sort == 'latest' ? 'page' : null}">최신순</a>
+            <a th:href="@{/used(q=${search},kind=${kind},sort='price')}" th:attr="aria-current=${sort == 'price' ? 'page' : null}">낮은 가격순</a>
+          </nav>
+        </div>
       </div>
       <p class="panel used-empty" th:if="${#lists.isEmpty(products)}">검색에 맞는 상품이 없어요.</p>
       <ul class="used-catalog" th:unless="${#lists.isEmpty(products)}">
@@ -59,11 +57,19 @@
           <a class="panel used-card" th:href="@{/used/{id}(id=${card.product.id})}">
             <div class="used-art" th:classappend="${card.product.photo == null ? 'used-art-label' : ''}">
               <img th:if="${card.product.photo != null}" th:src="@{/used-media/{file}(file=${card.product.photo})}"
-                   alt="" loading="lazy" decoding="async">
+                   width="144" height="144" alt="" loading="lazy" decoding="async">
               <span th:if="${card.product.photo == null}" th:text="${card.product.query}" aria-hidden="true"></span>
+              <time class="used-card-time" th:if="${card.latestOffer != null}"
+                    th:classappend="${card.latestOffer.recentActivity(now) ? 'used-card-time-new' : ''}"
+                    th:datetime="${card.latestOffer.dateTime()}" th:title="${card.latestOffer.detailDateLabel(now)}"
+                    th:text="${card.latestOffer.latestLabel(now)}"></time>
             </div>
             <div class="used-card-body">
-              <p class="used-muted" th:text="${card.product.kind}"></p>
+              <div class="used-card-labels">
+                <p th:text="${card.product.kind + (card.product.highGradeOnly() ? ' · S급·미개봉급' : '')}"></p>
+                <p th:if="${card.product.retailPrice != null}"
+                   th:text="${card.product.retailPrice.label + ' ' + #numbers.formatInteger(card.product.retailPrice.amount, 1, 'COMMA') + '원'}"></p>
+              </div>
               <h2 th:text="${card.product.name}"></h2>
               <div class="used-card-foot">
                 <p th:if="${card.lowest != null}" class="used-price">
@@ -86,6 +92,8 @@
           <li><a href="https://commons.wikimedia.org/wiki/File:PlayStation_5_Pro_no_disc_drive.jpg">PS5 Pro · BeatEmUps</a> · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></li>
           <li><a href="https://commons.wikimedia.org/wiki/File:Nintendo_Switch_2_console_in_handheld_mode.png">스위치 2 · AOMAF2024</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a></li>
           <li><a href="https://commons.wikimedia.org/wiki/File:IPhone_15_Pro_-_2.jpg">아이폰 15 프로 · Kyu3</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · 축소 이미지</li>
+          <li><a href="https://commons.wikimedia.org/wiki/File:Samsung_Galaxy_Z_Flip_7_-_2.jpg">갤럭시 Z 플립7 · Kyu3a</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · 축소 이미지</li>
+          <li><a href="https://unsplash.com/photos/headphones-and-their-case-are-displayed-on-a-table-_R-xCarttug">WH-1000XM6 · Jaimy de Hon</a> · <a href="https://unsplash.com/license">Unsplash License</a> · 자른 이미지</li>
           <li><a href="https://www.flickr.com/photos/thebetterday4u/52436931175/">WH-1000XM5 · HS You</a> · <a href="https://creativecommons.org/licenses/by-nd/2.0/">CC BY-ND 2.0</a></li>
         </ul>
       </details>
@@ -93,9 +101,10 @@
 
     <th:block th:if="${product != null}">
       <a class="used-back" th:href="@{/used}">← 중고 상품 목록</a>
-      <section class="panel used-summary" aria-labelledby="used-product-name">
+      <section class="panel used-summary" id="used-summary" aria-labelledby="used-product-name">
         <div class="used-art used-detail-art" th:classappend="${product.photo == null ? 'used-art-label' : ''}">
-          <img th:if="${product.photo != null}" th:src="@{/used-media/{file}(file=${product.photo})}" alt="" decoding="async">
+          <img th:if="${product.photo != null}" th:src="@{/used-media/{file}(file=${product.photo})}"
+               width="174" height="174" alt="" decoding="async">
           <span th:if="${product.photo == null}" th:text="${product.query}" aria-hidden="true"></span>
         </div>
         <div class="used-summary-body">
@@ -107,47 +116,74 @@
               <strong th:if="${lowest != null}" th:text="${#numbers.formatInteger(lowest, 1, 'COMMA') + '원'}"></strong>
               <strong class="used-price-unavailable" th:if="${lowest == null}">가격 미확인</strong>
             </p>
-            <dl class="used-summary-stats" th:if="${lowest != null}">
-              <div>
+            <dl class="used-summary-stats" th:if="${product.retailPrice != null || recentSale != null || lowest != null}">
+              <div th:if="${product.retailPrice != null}">
+                <dt><a th:href="${product.retailPrice.url}" target="_blank" rel="noopener noreferrer"
+                       th:text="${product.retailPrice.label}"></a></dt>
+                <dd th:text="${#numbers.formatInteger(product.retailPrice.amount, 1, 'COMMA') + '원'}"></dd>
+              </div>
+              <div th:if="${recentSale != null}" th:title="${recentSale.sampleLabel()}">
+                <dt th:text="${recentSale.periodLabel()}"></dt>
+                <dd th:text="${#numbers.formatInteger(recentSale.price, 1, 'COMMA') + '원'}"></dd>
+              </div>
+              <div th:if="${lowest != null}">
                 <dt>등록가 중앙값</dt>
                 <dd th:text="${#numbers.formatInteger(median, 1, 'COMMA') + '원'}"></dd>
               </div>
-              <div>
-                <dt>비교 매물</dt>
-                <dd th:text="${listingCount + '건'}"></dd>
-              </div>
             </dl>
           </div>
-          <p class="used-summary-source" th:if="${!basis.isEmpty()}">
-            <span th:text="${basis}"></span>
+          <nav class="used-summary-source" aria-label="매물 출처와 장터 검색">
+            <span th:if="${joongnaLatest}">중고나라 공개 최신순</span>
+            <span th:if="${apifySnapshot != null && apifySnapshot.hasApify()}">Apify 매물</span>
+            <span th:if="${apifySnapshot != null && apifySnapshot.hasDaangn()}" th:text="${'당근 공개 검색 · ' + apifySnapshot.regionName()}"></span>
+            <span th:unless="${basis.isEmpty()}" th:text="${basis}"></span>
             <a th:if="${publishedPage != null}" th:href="${publishedPage}" target="_blank" rel="noopener noreferrer">자리요 공개 시세</a>
-          </p>
+            <span th:if="${refreshMillis > 0}">3분마다 화면 갱신</span>
+            <a th:each="entry : ${searchPages}" th:href="${entry.value}" target="_blank" rel="noopener noreferrer"
+               th:text="${entry.key.label() + ' 검색'}"></a>
+            <a th:each="entry : ${daangnSearchPages}" th:href="${entry.value}" target="_blank" rel="noopener noreferrer"
+               th:text="${'당근 ' + entry.key}"></a>
+            <a href="https://zariyo.net/used/" target="_blank" rel="noopener noreferrer">자리요 통합검색</a>
+          </nav>
         </div>
       </section>
 
-      <section class="panel used-listings" aria-labelledby="used-listings-title">
+      <section class="panel used-listings" id="used-listings" aria-labelledby="used-listings-title" th:attr="data-refresh-ms=${refreshMillis}">
         <header class="used-listings-header">
           <div class="used-listings-heading">
             <div class="used-section-title">
-              <h2 id="used-listings-title">중고 매물</h2>
-              <span class="used-muted" th:text="${offers.size() + '건'}"></span>
+              <h2 id="used-listings-title" th:text="${product.highGradeOnly() ? 'S급·미개봉급 매물' : '중고 매물'}">중고 매물</h2>
+              <span class="used-muted" th:text="${offers.size() == listingCount ? listingCount + '건' : offers.size() + ' / ' + listingCount + '건'}"></span>
             </div>
             <nav class="used-sort" aria-label="매물 정렬">
-              <a th:href="@{/used/{id}(id=${product.id},market=${market},sort='latest')}"
+              <a th:href="@{/used/{id}#used-listings(id=${product.id},market=${market},sort='latest',period=${period})}"
                  th:attr="aria-current=${sort == 'latest' ? 'page' : null}">최신순</a>
-              <a th:href="@{/used/{id}(id=${product.id},market=${market},sort='price')}"
+              <a th:href="@{/used/{id}#used-listings(id=${product.id},market=${market},sort='price',period=${period})}"
                  th:attr="aria-current=${sort == 'price' ? 'page' : null}">낮은 가격순</a>
             </nav>
           </div>
-          <nav class="used-chips" aria-label="중고 장터">
-            <a th:href="@{/used/{id}(id=${product.id},sort=${sort})}"
+          <form th:if="${apifyEnabled}" class="used-listings-heading" method="post" th:action="@{/used/{id}/apify(id=${product.id})}">
+            <button type="submit" class="button button-primary">Apify 최신 매물 조회</button>
+            <span class="used-muted" th:text="${'당근 ' + apifyRegion + ' · Apify 1회 최대 $' + apifyCostLimit}"></span>
+          </form>
+          <p class="used-muted" th:if="${apifyBalance != null}"
+             th:text="${'Apify 7일 한도 $1.20 · 남은 조회 한도 $' + apifyBalance.remainingUsd()}"></p>
+          <p class="used-muted" role="status" th:if="${apifyMessage != null}" th:text="${apifyMessage}"></p>
+          <p class="used-muted" role="status" th:if="${apifySnapshot != null && !apifySnapshot.failed().isEmpty()}"
+             th:text="${apifySnapshot.failedMarkets() + ' 조회 일부 실패'}"></p>
+          <nav class="used-chips" aria-label="중고 매물 필터">
+            <a th:href="@{/used/{id}#used-listings(id=${product.id},sort=${sort},period=${period})}"
                th:attr="aria-current=${market.isEmpty() ? 'page' : null}">전체</a>
-            <a th:each="source : ${sources}" th:href="@{/used/{id}(id=${product.id},market=${source.market.key()},sort=${sort})}"
+            <a th:each="source : ${sources}"
+               th:href="@{/used/{id}#used-listings(id=${product.id},market=${source.market.key()},sort=${sort},period=${period})}"
                th:classappend="${source.market.key()}"
                th:attr="aria-current=${market == source.market.key() ? 'page' : null}">
               <span class="used-market-dot" aria-hidden="true"></span>
-              <span th:text="${source.market.label()}"></span><span class="count" th:if="${source.ready()}" th:text="${source.offers.size()}"></span>
+              <span th:text="${source.market.label()}"></span>
+              <span class="count" th:if="${source.ready()}" th:text="${marketCounts.getOrDefault(source.market, 0)}"></span>
             </a>
+            <a th:href="@{/used/{id}#used-listings(id=${product.id},market=${market},sort=${sort},period=${period == null ? '24h' : null})}"
+               th:attr="data-active=${period != null ? 'true' : null},aria-label=${period == null ? '24시간 이내 갱신 매물 보기' : '24시간 이내 갱신 필터 해제'}">24시간 이내 갱신</a>
           </nav>
         </header>
 
@@ -161,9 +197,14 @@
                     <i class="used-market-dot" aria-hidden="true"></i><span th:text="${offer.market.label()}"></span>
                   </span>
                   <span th:unless="${offer.condition.isEmpty()}" th:text="${offer.condition}"></span>
-                  <time th:if="${offer.postedAt != null}" th:datetime="${offer.postedAt}" th:text="${offer.postedLabel()}"></time>
+                  <span th:if="${offer.area != null && !offer.area.isEmpty()}" th:text="${offer.area}"></span>
+                  <time th:if="${offer.dateTime() != null}" th:datetime="${offer.dateTime()}"
+                        th:text="${offer.detailDateLabel(now)}"></time>
                 </div>
                 <strong class="used-offer-title" th:text="${offer.title}"></strong>
+                <p class="used-sale-gap" th:if="${recentSale != null}"
+                   th:classappend="${recentSale.price > offer.price ? 'used-saving' : ''}"
+                   th:text="${recentSale.differenceLabel(offer.price)}"></p>
               </div>
               <div class="used-offer-end">
                 <strong class="used-offer-price" th:text="${#numbers.formatInteger(offer.price, 1, 'COMMA') + '원'}"></strong>
@@ -173,8 +214,12 @@
           </li>
         </ul>
       </section>
-      <footer class="footer used-footer">
-        <span>기준일 이후의 판매 상태와 가격은 장터 원문에서 확인해 주세요.</span>
+      <footer class="footer used-footer" id="used-footer">
+        <div>
+          <p th:if="${recentSale != null}" th:text="${recentSale.sampleLabel() + ' · 판매완료 글에 적힌 등록가로 비교해요.'}"></p>
+          <p th:if="${product.highGradeOnly()}">상태는 판매글 제목과 장터에 등록된 표기를 기준으로 골라요.</p>
+          <p>기준일 이후의 판매 상태와 가격은 장터 원문에서 확인해 주세요.</p>
+        </div>
         <a th:if="${product.photo != null}" th:href="@{/used#used-photo-credits}">상품 사진 출처</a>
       </footer>
     </th:block>

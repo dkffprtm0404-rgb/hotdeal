@@ -1,11 +1,13 @@
 package com.example.hotdeal;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -14,6 +16,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 class LocalData {
+
+    @FunctionalInterface
+    interface LockedOperation<T> {
+        T execute() throws IOException;
+    }
 
     private final Path directory;
     private final JsonMapper mapper;
@@ -30,6 +37,14 @@ class LocalData {
             return null;
         } catch (JacksonException error) {
             throw new IOException("로컬 JSON 파일을 읽을 수 없습니다.", error);
+        }
+    }
+
+    <T> T withLock(String name, LockedOperation<T> operation) throws IOException {
+        Files.createDirectories(directory);
+        try (var channel = FileChannel.open(directory.resolve(name), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var lock = channel.lock()) {
+            return operation.execute();
         }
     }
 

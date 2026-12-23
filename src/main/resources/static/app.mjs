@@ -5,6 +5,7 @@ const PAGE_SIZE = 40;
 const SOURCE_LABELS = {
   fmkorea: '펨코', arca: '아카라이브', quasarzone: '퀘이사존',
   ppomppu: '뽐뿌', ruliweb: '루리웹', clien: '클리앙',
+  toss: '딜바고 특가',
 };
 const CATEGORIES = {
   tech: /전자기기|노트북|태블릿|모니터|키보드|마우스|이어폰|헤드폰|스피커|그래픽\s*카드|라이젠|갤럭시|아이폰|충전기|보조\s*배터리|\b(?:ssd|cpu|gpu|ddr\d|rtx\s*\d+|ipad|macbook)\b/iu,
@@ -26,6 +27,8 @@ const HISTORY_LABELS = {
   ABOVE: '평범',
 };
 const HISTORY_PERCENT = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });
+const PRICE_DIGITS = new Intl.NumberFormat('ko-KR');
+const PRICE_CHART_PADDING = { top: 12, right: 16, bottom: 28, left: 64 };
 const KST_TIME = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
@@ -35,6 +38,9 @@ const KST_DAY = new Intl.DateTimeFormat('en-CA', {
 
 const byId = id => document.getElementById(id);
 const publicView = document.body.dataset.publicView === 'true';
+const tossPriceDialog = byId('toss-price-trend')?.closest('dialog');
+const tossAffiliateFeed = byId('toss-affiliate-feed');
+const tossAffiliateAlerts = byId('toss-affiliate-alerts');
 const refresh = byId('refresh');
 const search = byId('search');
 const filters = [...byId('filters').querySelectorAll('button')];
@@ -62,6 +68,9 @@ let toastTimer;
 let tracking = publicView ? defaultTracking() : loadTracking(defaultTracking());
 let settingsRevision = -1;
 let importingKeywords;
+let tossPriceHistory;
+let tossPriceRequest;
+let tossPriceIndex = 0;
 
 function make(tag, className, value) {
   const node = document.createElement(tag);
@@ -167,7 +176,7 @@ function relativeTime(value) {
 function matchesFilter(deal, filter, watchedTerms) {
   if (filter === 'all') return true;
   if (filter === 'cross-posted') return new Set(deal.posts.map(post => post.source)).size > 1;
-  if (filter === 'recommended') return deal.posts.some(hasGoodReactions);
+  if (filter === 'recommended') return deal.posts.some(isRecommendedPost);
   if (filter === 'watching') return deal.posts.some(post =>
     watchedTerms.some(term => normalizeKeyword(post.title).includes(term)));
   if (filter === 'arca-only') return deal.posts.every(post => post.source === 'arca');
@@ -188,6 +197,10 @@ function confirmedEndLabel(result) {
 
 function hasGoodReactions(post) {
   return reactionPriority(post) > 0;
+}
+
+function isRecommendedPost(post) {
+  return post.source === 'toss' ? post.reviews?.recommended === true : hasGoodReactions(post);
 }
 
 function reactionPriority(post) {
@@ -441,9 +454,230 @@ function renderDealOffers(row, posts, lead) {
 }
 
 function displayedPost(deal) {
-  const preferred = sourceFilter === 'recommended' ? deal.posts.find(hasGoodReactions)
+  const preferred = sourceFilter === 'recommended' ? deal.posts.find(isRecommendedPost)
     : deal.posts.find(item => item.source === sourceFilter);
   return preferred ?? deal.posts[0];
+}
+
+function tossProductId(post) {
+  return post.source === 'toss' ? /^toss:(\d{1,16}):\d+$/u.exec(post.id)?.[1] : undefined;
+}
+
+function dealDestination(post) {
+  const productId = tossProductId(post);
+  return productId ? '/api/toss/' + productId + '/purchase' : post.url;
+}
+
+function tossPriceText(price) {
+  return PRICE_DIGITS.format(price) + '원';
+}
+
+function shortPriceDate(date) {
+  return Number(date.slice(5, 7)) + '/' + Number(date.slice(8, 10));
+}
+
+function tossPricePositions(width, points) {
+  const { left, right } = PRICE_CHART_PADDING;
+  const plotWidth = width - left - right;
+  const first = Date.parse(points[0].date);
+  const last = Date.parse(points.at(-1).date);
+  return points.map(record => last === first ? left + plotWidth / 2
+    : left + (Date.parse(record.date) - first) / (last - first) * plotWidth);
+}
+
+function tossPriceScale(low, high) {
+  const target = Math.max(1, (high - low) / 3, high * .015);
+  const base = 10 ** Math.floor(Math.log10(target));
+  const step = [1, 2, 2.5, 5, 10].find(factor => factor * base >= target) * base;
+  const lower = Math.max(0, Math.floor(low / step) * step);
+  const upper = Math.max(lower + step, Math.ceil(high / step) * step);
+  return { lower, upper, step };
+}
+
+function selectTossPrice(index) {
+  const points = tossPriceHistory?.chart;
+  if (!points?.length) return;
+  const next = Math.max(0, Math.min(index, points.length - 1));
+  if (next === tossPriceIndex) return;
+  tossPriceIndex = next;
+  drawTossPriceChart();
+}
+
+function selectTossPriceAt(offset) {
+  const points = tossPriceHistory?.chart;
+  if (!points || points.length < 2) return;
+  const positions = tossPricePositions(byId('toss-price-chart').clientWidth, points);
+  const nearest = positions.reduce((index, position, candidate) =>
+    Math.abs(position - offset) < Math.abs(positions[index] - offset) ? candidate : index, 0);
+  selectTossPrice(nearest);
+}
+
+function drawTossPriceChart() {
+  const points = tossPriceHistory?.chart;
+  if (!tossPriceDialog?.open || !points?.length) return;
+  const selected = tossPriceIndex;
+  const chosen = points[selected];
+  const date = byId('toss-price-selected-date');
+  date.dateTime = chosen.date;
+  date.textContent = shortPriceDate(chosen.date);
+  byId('toss-price-selected').textContent = tossPriceText(chosen.price);
+  byId('toss-price-previous').disabled = selected === 0;
+  byId('toss-price-next').disabled = selected === points.length - 1;
+  for (const row of byId('toss-price-rows').rows) {
+    if (row.dataset.date === chosen.date) row.setAttribute('aria-current', 'date');
+    else row.removeAttribute('aria-current');
+  }
+
+  const chart = byId('toss-price-chart');
+  chart.setAttribute('aria-valuenow', String(selected + 1));
+  chart.setAttribute('aria-valuetext', chosen.date + ' ' + tossPriceText(chosen.price));
+  const context = chart.getContext('2d');
+  const { clientWidth: width, clientHeight: height } = chart;
+  const { top, right, bottom, left } = PRICE_CHART_PADDING;
+  if (!context || width <= left + right || height <= top + bottom) return;
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  chart.width = Math.round(width * scale);
+  chart.height = Math.round(height * scale);
+  context.scale(scale, scale);
+
+  const style = getComputedStyle(chart);
+  const accent = style.getPropertyValue('--green').trim();
+  const prices = points.map(record => record.price);
+  const { lower, upper, step } = tossPriceScale(Math.min(...prices), Math.max(...prices));
+  const y = price => top + (upper - price) / (upper - lower) * (height - top - bottom);
+  const positions = tossPricePositions(width, points);
+
+  context.font = '12px ' + style.fontFamily;
+  context.fillStyle = style.getPropertyValue('--muted').trim();
+  context.strokeStyle = style.getPropertyValue('--line').trim();
+  context.textAlign = 'right';
+  context.textBaseline = 'middle';
+  for (let tick = lower; tick <= upper; tick += step) {
+    const line = y(tick);
+    context.fillText(PRICE_DIGITS.format(Math.round(tick)), left - 8, line);
+    context.beginPath();
+    context.moveTo(left, line);
+    context.lineTo(width - right, line);
+    context.stroke();
+  }
+  const labelCount = Math.min(points.length, width < 420 ? 3 : 5);
+  for (let index = 0; index < labelCount; index++) {
+    const point = Math.round(index * (points.length - 1) / Math.max(1, labelCount - 1));
+    context.textAlign = labelCount === 1 ? 'center' : index === 0 ? 'left' : index === labelCount - 1 ? 'right' : 'center';
+    context.fillText(shortPriceDate(points[point].date), positions[point], height - 10);
+  }
+
+  const trend = new Path2D();
+  trend.moveTo(positions[0], y(prices[0]));
+  for (let index = 1; index < prices.length; index++) trend.lineTo(positions[index], y(prices[index]));
+  if (points.length > 1) {
+    const area = new Path2D(trend);
+    area.lineTo(positions.at(-1), height - bottom);
+    area.lineTo(positions[0], height - bottom);
+    area.closePath();
+    context.fillStyle = style.getPropertyValue('--accent').trim();
+    context.fill(area);
+  }
+
+  context.save();
+  context.strokeStyle = accent;
+  context.globalAlpha = .4;
+  context.setLineDash([4, 4]);
+  context.beginPath();
+  context.moveTo(positions[selected], top);
+  context.lineTo(positions[selected], height - bottom);
+  context.stroke();
+  context.restore();
+
+  context.strokeStyle = accent;
+  context.lineWidth = 2;
+  context.lineJoin = 'round';
+  context.stroke(trend);
+  context.beginPath();
+  context.arc(positions[selected], y(chosen.price), 6, 0, Math.PI * 2);
+  context.fillStyle = style.getPropertyValue('--surface').trim();
+  context.fill();
+  context.beginPath();
+  context.arc(positions[selected], y(chosen.price), 4, 0, Math.PI * 2);
+  context.fillStyle = accent;
+  context.fill();
+}
+
+function renderTossPriceHistory({ records, chart }) {
+  const latest = records.at(-1);
+  const previous = records.at(-2);
+  const prices = chart.map(record => record.price);
+  byId('toss-price-latest').textContent = tossPriceText(latest.price);
+  byId('toss-price-low').textContent = tossPriceText(Math.min(...prices));
+  byId('toss-price-high').textContent = tossPriceText(Math.max(...prices));
+  byId('toss-price-count').textContent = PRICE_DIGITS.format(records.length) + '건';
+
+  const movement = byId('toss-price-change');
+  movement.hidden = !previous;
+  if (previous) {
+    const difference = latest.price - previous.price;
+    const direction = difference < 0 ? '하락' : '상승';
+    const percent = previous.price ? ' (' + HISTORY_PERCENT.format(Math.abs(difference) / previous.price * 100) + '%)' : '';
+    movement.dataset.direction = difference < 0 ? 'down' : 'other';
+    movement.textContent = difference
+      ? '직전 ' + tossPriceText(previous.price) + ' 대비 ' + tossPriceText(Math.abs(difference)) + ' ' + direction + percent
+      : '직전 기록과 같은 가격';
+  }
+  byId('toss-price-rows').replaceChildren(...[...records].reverse().map(record => {
+    const row = make('tr');
+    row.dataset.date = record.date;
+    row.append(make('td', '', record.date), make('td', '', tossPriceText(record.price)));
+    return row;
+  }));
+
+  const first = chart[0].date;
+  const last = chart.at(-1).date;
+  byId('toss-price-period').textContent = first === last ? last.replaceAll('-', '.')
+    : first.slice(0, 4) === last.slice(0, 4) ? shortPriceDate(first) + ' – ' + shortPriceDate(last)
+    : first.replaceAll('-', '.') + ' – ' + last.replaceAll('-', '.');
+  const canvas = byId('toss-price-chart');
+  canvas.setAttribute('aria-valuemax', String(chart.length));
+  canvas.tabIndex = chart.length > 1 ? 0 : -1;
+  tossPriceIndex = chart.length - 1;
+  byId('toss-price-status').hidden = true;
+  byId('toss-price-data').hidden = false;
+  drawTossPriceChart();
+}
+
+async function showTossPriceHistory(post, productId) {
+  tossPriceRequest?.abort();
+  const request = new AbortController();
+  tossPriceRequest = request;
+  tossPriceHistory = undefined;
+  const status = byId('toss-price-status');
+  status.textContent = '가격 기록을 확인하는 중입니다.';
+  status.hidden = false;
+  byId('toss-price-data').hidden = true;
+  byId('toss-price-product').textContent = post.title;
+  byId('toss-price-source').href = post.url;
+  byId('toss-price-buy').href = dealDestination(post);
+  byId('toss-price-records').open = false;
+  if (!tossPriceDialog.open) tossPriceDialog.showModal();
+  tossPriceDialog.querySelector('.toss-price-body').scrollTop = 0;
+
+  try {
+    const response = await fetch('/api/toss/' + productId + '/history', {
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(8_000)]),
+    });
+    if (!response.ok) throw new Error();
+    const history = await response.json();
+    if (request.signal.aborted || !tossPriceDialog.open) return;
+    if (!history.records.length) {
+      status.textContent = '공개된 가격 기록이 없습니다.';
+      return;
+    }
+    tossPriceHistory = history;
+    renderTossPriceHistory(history);
+  } catch {
+    if (!request.signal.aborted) {
+      status.textContent = '가격 기록을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.';
+    }
+  }
 }
 
 function dealRow(deal) {
@@ -451,7 +685,7 @@ function dealRow(deal) {
   const post = displayedPost(deal);
   const title = row.querySelector('.deal-title');
   title.textContent = post.title;
-  title.href = post.url;
+  title.href = dealDestination(post);
 
   const sources = row.querySelector('.deal-sources');
   for (const item of deal.posts) {
@@ -475,7 +709,25 @@ function dealRow(deal) {
   time.title = formatTime(post.postedAt) + ' (한국 시간)';
   time.textContent = relativeTime(post.postedAt);
   renderDealOffers(row, deal.posts, post);
-  renderDealInsights(row, post, deal.posts.find(hasGoodReactions));
+  if (post.source === 'toss') {
+    row.querySelector('.deal-check')?.remove();
+    const deadline = row.querySelector('.deal-evidence');
+    const summary = ['하루특가 종료 ' + formatTime(post.endsAt)];
+    if (post.reviews?.rating != null) summary.push('평점 ' + post.reviews.rating);
+    if (post.reviews) summary.push('리뷰 ' + PRICE_DIGITS.format(post.reviews.count) + '개');
+    deadline.textContent = summary.join(' · ');
+    deadline.hidden = false;
+    const productId = tossProductId(post);
+    if (tossPriceDialog && productId) {
+      const button = make('button', 'deal-check toss-price-open', '가격 이력');
+      button.type = 'button';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.addEventListener('click', () => { void showTossPriceHistory(post, productId); });
+      row.querySelector('.deal-insights').append(button);
+    }
+  } else {
+    renderDealInsights(row, post, deal.posts.find(hasGoodReactions));
+  }
   const thumbnail = row.querySelector('.deal-thumbnail');
   const images = [...new Set([post, ...deal.posts].map(item => snapshot.evidence?.[item.id]?.imageUrl).filter(Boolean))];
   if (images.length) {
@@ -490,10 +742,17 @@ function dealRow(deal) {
   return row;
 }
 
+function tossGroups() {
+  return (snapshot.tossDeals?.deals ?? []).map(deal => ({
+    id: deal.id,
+    posts: [{ ...deal, source: 'toss', market: '토스쇼핑', shipping: '', postedAt: deal.detectedAt }],
+  }));
+}
+
 function matchingDeals() {
   const needle = normalizeKeyword(search.value);
   const preference = CATEGORIES[category.value];
-  const visible = (snapshot.browseDeals ?? snapshot.deals).map(deal => ({
+  const visible = [...(snapshot.browseDeals ?? snapshot.deals), ...tossGroups()].map(deal => ({
     ...deal,
     posts: deal.posts.filter(post => (!hideEnded.checked || !isMarkedEnded(post))
       && (!hideEnded.checked || !isConfirmedEnded(snapshot.evidence?.[post.id]))
@@ -514,27 +773,50 @@ function updateFilterCounts(matching = matchingDeals(),
   }
 }
 
+function mixRecommendedDeals(ordered) {
+  const community = [];
+  const toss = [];
+  for (const deal of ordered) {
+    const group = displayedPost(deal).source === 'toss' ? toss : community;
+    group.push(deal);
+  }
+
+  const mixed = [];
+  const pairs = Math.min(community.length, toss.length);
+  for (let index = 0; index < pairs; index += 1) {
+    mixed.push(community[index], toss[index]);
+  }
+  return mixed.concat(community.slice(pairs), toss.slice(pairs));
+}
+
 function renderFeed() {
   const needle = normalizeKeyword(search.value);
   const watchedTerms = tracking.keywords.map(rule => normalizeKeyword(rule.label)).filter(Boolean);
   const matching = matchingDeals();
-  const filtered = matching.filter(deal => matchesFilter(deal, sourceFilter, watchedTerms))
+  const ordered = matching.filter(deal => matchesFilter(deal, sourceFilter, watchedTerms))
     .sort((left, right) => Date.parse(displayedPost(right).postedAt) - Date.parse(displayedPost(left).postedAt));
+  const filtered = sourceFilter === 'recommended' ? mixRecommendedDeals(ordered) : ordered;
   updateFilterCounts(matching, watchedTerms);
 
   const description = '핫딜 ' + filtered.length + '건';
   const results = byId('results-count');
   if (results.textContent !== description) results.textContent = description;
+  const shown = filtered.slice(0, limit);
+  if (tossAffiliateFeed) tossAffiliateFeed.hidden = !shown.some(deal => displayedPost(deal).source === 'toss');
   feedList.hidden = filtered.length === 0;
   emptyFeed.hidden = filtered.length > 0;
   if (filtered.length) {
-    feedList.replaceChildren(...filtered.slice(0, limit).map(dealRow));
+    feedList.replaceChildren(...shown.map(dealRow));
+  } else if (sourceFilter === 'toss' && snapshot.tossDeals?.unavailable && !snapshot.tossDeals.deals.length) {
+    emptyFeed.textContent = '딜바고 하루특가를 불러오지 못했습니다.';
+  } else if (sourceFilter === 'toss' && !snapshot.tossDeals?.checkedAt && !apiError) {
+    emptyFeed.textContent = '딜바고 하루특가를 확인하는 중입니다.';
   } else if (needle) {
     emptyFeed.textContent = '검색 조건에 맞는 핫딜이 없습니다.';
   } else if (sourceFilter === 'watching' && !watchedTerms.length) {
     emptyFeed.textContent = '알림 키워드를 등록하면 여기에 해당 핫딜이 표시됩니다.';
   } else if (sourceFilter === 'recommended' && snapshot.checkedAt) {
-    emptyFeed.textContent = '현재 댓글 반응 기준을 충족한 핫딜이 없습니다.';
+    emptyFeed.textContent = '현재 추천 기준을 충족한 핫딜이 없습니다.';
   } else if (!snapshot.checkedAt && !snapshot.error && !apiError) {
     emptyFeed.textContent = '첫 목록을 불러오는 중입니다.';
   } else if (!snapshot.checkedAt) {
@@ -607,24 +889,29 @@ function renderKeywords() {
   unread.hidden = !tracking.unread;
   byId('mark-read').hidden = !tracking.unread;
   byId('empty-history').hidden = Boolean(tracking.history.length);
+  if (tossAffiliateAlerts) tossAffiliateAlerts.hidden = !tracking.history.some(alert => alert.post.source === 'toss');
   history.hidden = !tracking.history.length;
   history.replaceChildren(...tracking.history.map(alert => {
     const item = make('li', 'history-item');
     const meta = make('span', 'history-meta', alert.keywords.join(', ') + ' · ' + SOURCE_LABELS[alert.post.source]);
-    const label = external(alert.post.title, alert.post.url, 'history-link');
+    const label = external(alert.post.title, dealDestination(alert.post), 'history-link');
     item.append(meta, label);
     return item;
   }));
 }
 
 async function checkAlerts() {
-  if (!snapshot.checkedAt || snapshot.checkedAt === tracking.checkedAt) return;
+  const checkedAt = snapshot.checkedAt;
+  const tossCheckedAt = snapshot.tossDeals?.checkedAt;
+  if (!(checkedAt || tossCheckedAt)
+      || (checkedAt === tracking.checkedAt && tossCheckedAt === tracking.tossCheckedAt)) return;
+  const groups = [...snapshot.deals, ...tossGroups()];
   let fresh = [];
   await updateTracking(previous => {
-    if (previous.checkedAt === snapshot.checkedAt) return previous;
-    const result = trackDeals(previous, snapshot.deals);
+    if (checkedAt === previous.checkedAt && tossCheckedAt === previous.tossCheckedAt) return previous;
+    const result = trackDeals(previous, groups);
     fresh = result.fresh;
-    return { ...result.tracking, checkedAt: snapshot.checkedAt };
+    return { ...result.tracking, checkedAt, tossCheckedAt };
   });
 
   if (!fresh.length) return;
@@ -654,6 +941,7 @@ async function loadFeed(manual = false) {
   const previous = snapshot.checkedAt;
   const previousError = apiError || snapshot.error;
   const previousInsights = JSON.stringify([snapshot.evidence, snapshot.priceHints]);
+  const previousTossDeals = JSON.stringify(snapshot.tossDeals);
   try {
     const response = await fetch(manual ? '/api/refresh' : '/api/deals', {
       method: manual ? 'POST' : 'GET',
@@ -671,6 +959,7 @@ async function loadFeed(manual = false) {
     busy = false;
     renderStatus();
     if (previous !== snapshot.checkedAt || previousError !== (apiError || snapshot.error)
+        || previousTossDeals !== JSON.stringify(snapshot.tossDeals)
         || previousInsights !== JSON.stringify([snapshot.evidence, snapshot.priceHints])) {
       renderFeed();
     } else {
@@ -759,6 +1048,34 @@ document.addEventListener('visibilitychange', () => {
     void loadFeed();
   }
 });
+
+if (tossPriceDialog) {
+  const chart = byId('toss-price-chart');
+  byId('toss-price-previous').addEventListener('click', () => selectTossPrice(tossPriceIndex - 1));
+  byId('toss-price-next').addEventListener('click', () => selectTossPrice(tossPriceIndex + 1));
+  chart.addEventListener('pointermove', event => {
+    if (event.pointerType === 'mouse') selectTossPriceAt(event.offsetX);
+  });
+  chart.addEventListener('pointerup', event => {
+    if (event.isPrimary && event.button === 0) selectTossPriceAt(event.offsetX);
+  });
+  chart.addEventListener('keydown', event => {
+    const targets = {
+      ArrowLeft: tossPriceIndex - 1, ArrowDown: tossPriceIndex - 1,
+      ArrowRight: tossPriceIndex + 1, ArrowUp: tossPriceIndex + 1,
+      Home: 0, End: (tossPriceHistory?.chart.length ?? 1) - 1,
+    };
+    if (!Object.hasOwn(targets, event.key)) return;
+    event.preventDefault();
+    selectTossPrice(targets[event.key]);
+  });
+  new ResizeObserver(drawTossPriceChart).observe(chart);
+  tossPriceDialog.addEventListener('close', () => {
+    if (tossPriceDialog.open) return;
+    tossPriceRequest?.abort();
+    tossPriceHistory = undefined;
+  });
+}
 
 void loadFeed();
 setInterval(() => { void loadFeed(); }, 15_000);

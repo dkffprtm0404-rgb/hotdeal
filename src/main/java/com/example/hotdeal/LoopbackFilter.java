@@ -2,6 +2,7 @@ package com.example.hotdeal;
 
 import java.io.IOException;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -16,7 +17,8 @@ class LoopbackFilter extends OncePerRequestFilter {
 
     static final String PUBLIC_VIEW = "publicView";
     private static final Set<String> PUBLIC_ROUTES =
-            Set.of("/", "/used", "/api/deals", "/app.mjs", "/alerts.mjs", "/styles.css", "/favicon.ico");
+            Set.of("/", "/used", "/api/deals", "/app.mjs", "/alerts.mjs", "/used.mjs", "/styles.css", "/favicon.ico");
+    private static final Pattern TOSS_DEAL_ROUTE = Pattern.compile("/api/toss/[0-9]{1,16}/(?:history|purchase)");
     private static final String USED_DETAIL = "/used/";
     private static final String USED_MEDIA = "/used-media/";
     private static final String CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' "
@@ -35,11 +37,13 @@ class LoopbackFilter extends OncePerRequestFilter {
         var path = request.getRequestURI();
         var usedDetail = path.startsWith(USED_DETAIL) && UsedMarket.validId(path.substring(USED_DETAIL.length()));
         var usedPhoto = path.startsWith(USED_MEDIA) && UsedMarket.validPhoto(path.substring(USED_MEDIA.length()));
+        var tossAction = "GET".equals(method) && TOSS_DEAL_ROUTE.matcher(path).matches();
         var forwarded = request.getHeader("Forwarded") != null || request.getHeader("X-Forwarded-For") != null
                 || request.getHeader("X-Forwarded-Host") != null || request.getHeader("X-Forwarded-Proto") != null;
         var local = !forwarded && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host));
         if (!local && (publicHost.isEmpty() || !publicHost.equalsIgnoreCase(host)
-                || !("GET".equals(method) || "HEAD".equals(method)) || !(PUBLIC_ROUTES.contains(path) || usedDetail || usedPhoto))) {
+                || !("GET".equals(method) || "HEAD".equals(method))
+                || !(PUBLIC_ROUTES.contains(path) || usedDetail || usedPhoto || tossAction))) {
             response.sendError(HttpServletResponse.SC_FORBIDDEN);
             return;
         }
