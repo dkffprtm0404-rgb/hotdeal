@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f5f4">
   <title th:text="${product == null ? '중고 상품 · 핫딜 레이더' : product.name + ' 중고 매물 · 핫딜 레이더'}">중고 상품 · 핫딜 레이더</title>
-  <link rel="stylesheet" th:href="@{/styles.css(v='3')}">
+  <link rel="stylesheet" th:href="@{/styles.css(v='7')}">
   <script type="module" th:if="${refreshMillis != null && refreshMillis > 0}" th:src="@{/used.mjs}"></script>
 </head>
 <body class="used-surface">
@@ -37,6 +37,55 @@
           <button type="submit" class="button button-primary">검색</button>
         </form>
       </header>
+      <section th:if="${dealTrends != null}" class="panel used-trends" aria-labelledby="used-deal-trends-title">
+        <header>
+          <h2 id="used-deal-trends-title">요즘 뜨는 상품</h2>
+          <p class="used-muted">왓딜·딜바고에서 수집한 핫딜 기준</p>
+        </header>
+        <p th:if="${#lists.isEmpty(dealTrends)}" class="used-muted">최근 24시간에 핫딜이 늘어난 상품이 아직 없어요.</p>
+        <ul th:unless="${#lists.isEmpty(dealTrends)}" class="used-deal-trend-list">
+          <li th:each="card : ${dealTrends}">
+            <a th:if="${card.trend.product != null}" class="used-deal-trend-name"
+               th:href="@{/used/{id}#used-listings(id=${card.trend.product.id})}"
+               th:attr="aria-label=${card.trend.name + ' 중고 매물 보기'}" th:text="${card.trend.name}"></a>
+            <a th:if="${card.trend.product == null}" class="used-deal-trend-name" th:href="${card.defaultSearch()}"
+               target="_blank" rel="noopener noreferrer" th:attr="aria-label=${card.trend.name + ' 중고나라 매물 보기'}"
+               th:text="${card.trend.name}"></a>
+            <p class="used-trend-count">
+              <strong th:text="${'최근 24시간 ' + card.trend.recent + '건'}"></strong>
+              <span class="used-muted" th:text="${'직전 24시간 ' + card.trend.previous + '건'}"></span>
+            </p>
+            <div class="used-deal-trend-markets">
+              <a th:each="entry : ${card.searchPages}" th:href="${entry.value}" target="_blank" rel="noopener noreferrer"
+                 th:attr="aria-label=${card.trend.name + ' ' + entry.key.label() + ' 매물 검색'}" th:text="${entry.key.label()}"></a>
+            </div>
+          </li>
+        </ul>
+      </section>
+      <section th:if="${listingTrends != null}" class="panel used-trends" aria-labelledby="used-trends-title">
+        <header>
+          <h2 id="used-trends-title">오늘 신규 매물 동향</h2>
+          <p class="used-muted">당근 조회 기준 · 최근 4주 같은 요일과 비교</p>
+        </header>
+        <p th:if="${#lists.isEmpty(listingTrends)}" class="used-muted">오늘 조회 결과가 들어오면 신규 등록 건수가 표시돼요.</p>
+        <ul th:unless="${#lists.isEmpty(listingTrends)}" class="used-trend-list">
+          <li th:each="trend : ${listingTrends}">
+            <a th:href="@{/used/{id}#used-listings(id=${trend.product.id},market='daangn',period='new')}"
+               title="당근 최근 24시간 신규 매물 보기">
+              <strong th:text="${trend.product.name}"></strong>
+              <span class="used-trend-count">
+                <strong th:text="${'오늘 ' + trend.count + '건'}"></strong>
+                <span th:if="${trend.increase() > 0}" class="used-trend-increase"
+                      th:text="${'평균보다 ' + #numbers.formatDecimal(trend.increase(), 1, 1) + '건 많음'}"></span>
+              </span>
+              <span class="used-muted" th:if="${trend.average != null}"
+                    th:text="${trend.until + '까지 · 평균 ' + #numbers.formatDecimal(trend.average, 1, 1) + '건 · ' + trend.sampleDays + '회 비교'}"></span>
+              <span class="used-muted" th:if="${trend.average == null}"
+                    th:text="${trend.until + '까지 · 비교 기록 수집 중'}"></span>
+            </a>
+          </li>
+        </ul>
+      </section>
       <div class="used-catalog-controls">
         <nav class="used-chips" aria-label="중고 품목">
           <a th:href="@{/used(q=${search},sort=${sort})}" th:attr="aria-current=${kind.isEmpty() ? 'page' : null}">전체</a>
@@ -99,7 +148,8 @@
       </details>
     </th:block>
 
-    <th:block th:if="${product != null}">
+    <!--/* A running server can reload templates before its controller is restarted. */-->
+    <th:block th:if="${product != null}" th:with="activityFilters=${listingPeriod != null}">
       <a class="used-back" th:href="@{/used}">← 중고 상품 목록</a>
       <section class="panel used-summary" id="used-summary" aria-labelledby="used-product-name">
         <div class="used-art used-detail-art" th:classappend="${product.photo == null ? 'used-art-label' : ''}">
@@ -136,7 +186,7 @@
             <span th:if="${joongnaLatest}">중고나라 공개 최신순</span>
             <span th:if="${apifySnapshot != null && apifySnapshot.hasApify()}">Apify 매물</span>
             <span th:if="${apifySnapshot != null && apifySnapshot.hasDaangn()}" th:text="${'당근 공개 검색 · ' + apifySnapshot.regionName()}"></span>
-            <span th:unless="${basis.isEmpty()}" th:text="${basis}"></span>
+            <span th:if="${!activityFilters and basis != null and !basis.isEmpty()}" th:text="${basis}"></span>
             <a th:if="${publishedPage != null}" th:href="${publishedPage}" target="_blank" rel="noopener noreferrer">자리요 공개 시세</a>
             <span th:if="${refreshMillis > 0}">3분마다 화면 갱신</span>
             <a th:each="entry : ${searchPages}" th:href="${entry.value}" target="_blank" rel="noopener noreferrer"
@@ -162,6 +212,12 @@
                  th:attr="aria-current=${sort == 'price' ? 'page' : null}">낮은 가격순</a>
             </nav>
           </div>
+          <dl th:if="${activityFilters}" class="used-source-times" aria-label="장터별 마지막 조회 시각">
+            <div th:each="source : ${sources}">
+              <dt th:text="${source.market.label()}"></dt>
+              <dd th:text="${source.lastLookupLabel()}"></dd>
+            </div>
+          </dl>
           <form th:if="${apifyEnabled}" class="used-listings-heading" method="post" th:action="@{/used/{id}/apify(id=${product.id})}">
             <button type="submit" class="button button-primary">Apify 최신 매물 조회</button>
             <span class="used-muted" th:text="${'당근 ' + apifyRegion + ' · Apify 1회 최대 $' + apifyCostLimit}"></span>
@@ -171,7 +227,7 @@
           <p class="used-muted" role="status" th:if="${apifyMessage != null}" th:text="${apifyMessage}"></p>
           <p class="used-muted" role="status" th:if="${apifySnapshot != null && !apifySnapshot.failed().isEmpty()}"
              th:text="${apifySnapshot.failedMarkets() + ' 조회 일부 실패'}"></p>
-          <nav class="used-chips" aria-label="중고 매물 필터">
+          <nav class="used-chips" aria-label="장터 필터">
             <a th:href="@{/used/{id}#used-listings(id=${product.id},sort=${sort},period=${period})}"
                th:attr="aria-current=${market.isEmpty() ? 'page' : null}">전체</a>
             <a th:each="source : ${sources}"
@@ -182,8 +238,14 @@
               <span th:text="${source.market.label()}"></span>
               <span class="count" th:if="${source.ready()}" th:text="${marketCounts.getOrDefault(source.market, 0)}"></span>
             </a>
-            <a th:href="@{/used/{id}#used-listings(id=${product.id},market=${market},sort=${sort},period=${period == null ? '24h' : null})}"
+            <a th:unless="${activityFilters}"
+               th:href="@{/used/{id}#used-listings(id=${product.id},market=${market},sort=${sort},period=${period == null ? '24h' : null})}"
                th:attr="data-active=${period != null ? 'true' : null},aria-label=${period == null ? '24시간 이내 갱신 매물 보기' : '24시간 이내 갱신 필터 해제'}">24시간 이내 갱신</a>
+          </nav>
+          <nav th:if="${activityFilters}" class="used-chips used-period-filter" aria-label="매물 기간 필터">
+            <a th:each="option : ${listingPeriods}"
+               th:href="@{/used/{id}#used-listings(id=${product.id},market=${market},sort=${sort},period=${option.query()})}"
+               th:attr="aria-current=${option == listingPeriod ? 'page' : null}" th:text="${option.label()}"></a>
           </nav>
         </header>
 
@@ -198,7 +260,10 @@
                   </span>
                   <span th:unless="${offer.condition.isEmpty()}" th:text="${offer.condition}"></span>
                   <span th:if="${offer.area != null && !offer.area.isEmpty()}" th:text="${offer.area}"></span>
-                  <time th:if="${offer.dateTime() != null}" th:datetime="${offer.dateTime()}"
+                  <th:block th:if="${activityFilters}" th:with="time=${listingPeriod.dateTime(offer)}">
+                    <time th:if="${time != null}" th:datetime="${time}" th:text="${listingPeriod.dateLabel(offer, now)}"></time>
+                  </th:block>
+                  <time th:if="${!activityFilters and offer.dateTime() != null}" th:datetime="${offer.dateTime()}"
                         th:text="${offer.detailDateLabel(now)}"></time>
                 </div>
                 <strong class="used-offer-title" th:text="${offer.title}"></strong>

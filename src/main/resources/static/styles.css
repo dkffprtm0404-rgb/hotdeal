@@ -443,6 +443,21 @@ h1, h2, p { margin: 0; }
 .used-search { display: flex; flex: 1 1 260px; max-width: 408px; min-width: 0; gap: 8px; }
 .used-search .search { width: auto; flex: 1 1 auto; min-width: 0; min-height: 44px; background: var(--surface); }
 .used-search .button { min-height: 44px; }
+.used-trends { display: grid; gap: 8px; margin-bottom: 16px; padding: 12px 16px; }
+.used-trends header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.used-trends h2 { font-size: 1rem; }
+.used-trend-list, .used-deal-trend-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
+.used-trend-list a { display: grid; gap: 3px; height: 100%; padding: 9px 10px; border: 1px solid var(--soft-line); border-radius: 8px; text-decoration: none; }
+.used-trend-list a:hover { border-color: var(--green); }
+.used-trend-list a > strong { font-size: .875rem; }
+.used-trend-list .used-muted { font-size: .76rem; }
+.used-trend-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-variant-numeric: tabular-nums; }
+.used-trend-increase { color: var(--green); font-weight: 700; font-size: .76rem; }
+.used-deal-trend-list > li { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 9px 10px; border: 1px solid var(--soft-line); border-radius: 8px; }
+.used-deal-trend-name { width: fit-content; font-size: .9rem; font-weight: 700; text-underline-offset: 3px; }
+.used-deal-trend-list .used-trend-count { font-size: .78rem; }
+.used-deal-trend-markets { display: flex; flex-wrap: wrap; gap: 3px 9px; font-size: .78rem; }
+.used-deal-trend-markets a { padding-block: 2px; color: var(--green); text-underline-offset: 3px; }
 .used-catalog-controls {
   display: flex;
   flex-wrap: wrap;
@@ -544,6 +559,11 @@ h1, h2, p { margin: 0; }
 .used-listings { scroll-margin-top: 12px; }
 .used-listings-header { padding: 12px clamp(12px, 3vw, 20px) 16px; border-bottom: 1px solid var(--soft-line); }
 .used-listings-heading { margin-bottom: 12px; }
+.used-source-times { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 12px; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.used-source-times div { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.used-source-times dt { color: var(--ink); font-weight: 700; }
+.used-source-times dd { margin: 0; }
+.used-period-filter { margin-top: 8px; }
 .used-section-title { display: flex; align-items: baseline; gap: 8px; }
 .used-section-title h2 { letter-spacing: -.015em; }
 .used-empty { padding: 32px 16px; color: var(--muted); text-align: center; }

@@ -9,12 +9,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -94,6 +96,7 @@ class ApifyUsedListings {
     private final Runner runner;
     private final DaangnUsedListings daangn;
     private final ApifyBudget budget;
+    private final UsedListingHistory listingHistory;
     private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
 
     @Autowired
@@ -118,6 +121,7 @@ class ApifyUsedListings {
         this.runner = runner;
         this.daangn = new DaangnUsedListings(mapper, daangnReader);
         this.budget = new ApifyBudget(localData, clock);
+        this.listingHistory = new UsedListingHistory(localData);
         for (var id : TRACKED_PRODUCTS) {
             var snapshot = readSnapshot(id);
             if (snapshot != null) snapshots.put(id, snapshot);
@@ -190,6 +194,19 @@ class ApifyUsedListings {
     }
 
     Snapshot snapshot(Product product) { return snapshots.get(product.id()); }
+
+    void seedListingHistory(Product product) {
+        var saved = snapshot(product);
+        if (saved != null) observeDaangn(product, saved);
+    }
+
+    List<UsedListingHistory.Trend> listingTrends(List<Product> products, Instant now) {
+        var area = regionId + ":" + regionName;
+        return products.stream().map(product -> listingHistory.trend(product, area, now)).filter(Objects::nonNull)
+                .sorted(Comparator.comparingDouble(UsedListingHistory.Trend::increase)
+                        .thenComparingInt(UsedListingHistory.Trend::count).reversed())
+                .toList();
+    }
 
     ApifyBudget.Balance balance() { return budget.remaining(); }
 
@@ -284,6 +301,12 @@ class ApifyUsedListings {
         } catch (IOException ignored) {
             LoggerFactory.getLogger(ApifyUsedListings.class).warn("Apify 중고 매물 조회 결과를 저장하지 못했습니다.");
         }
+        if (results.containsKey(Market.DAANGN)) observeDaangn(product, snapshot);
+    }
+
+    private void observeDaangn(Product product, Snapshot snapshot) {
+        if (snapshot.failed().contains(Market.DAANGN)) return;
+        listingHistory.observe(product, regionId + ":" + regionName, snapshot.sources().get(Market.DAANGN), clock.instant());
     }
 
     private static String cacheFile(String id) { return "used-apify-" + ("galaxy-z-flip7".equals(id) ? "flip7" : id) + ".json"; }
@@ -292,15 +315,29 @@ class ApifyUsedListings {
         try {
             var saved = localData.read(cacheFile(id), Snapshot.class);
             if (saved == null || saved.checkedAt() == null || saved.checkedAt().isAfter(clock.instant())) return null;
-            if (sameArea(saved)) return saved;
+            var regional = saved.sources().get(Market.DAANGN);
+            if (regional == null) return saved;
             var sources = new EnumMap<Market, Source>(Market.class);
             sources.putAll(saved.sources());
-            sources.remove(Market.DAANGN);
+            if (sameArea(saved)) {
+                var offers = regional.offers().stream().map(ApifyUsedListings::restoreDaangnBoost).toList();
+                sources.put(Market.DAANGN, new Source(regional.market(), regional.state(), regional.checkedAt(), offers,
+                        regional.publishedOn()));
+            } else {
+                sources.remove(Market.DAANGN);
+            }
             return new Snapshot(saved.checkedAt(), saved.regionId(), saved.regionName(), sources, saved.failed(), saved.daangnPublic());
         } catch (IOException ignored) {
             LoggerFactory.getLogger(ApifyUsedListings.class).warn("Apify 중고 매물 조회 결과를 읽지 못했습니다.");
             return null;
         }
+    }
+
+    private static Offer restoreDaangnBoost(Offer offer) {
+        // Older public Daangn snapshots stored boostedAt as updatedAt.
+        if (offer.boostedAt() != null || offer.updatedAt() == null) return offer;
+        return new Offer(offer.market(), offer.title(), offer.price(), offer.url(), offer.condition(), offer.postedAt(),
+                offer.dateOnly(), offer.updatedAt(), offer.area(), offer.updatedAt());
     }
 
     private boolean sameArea(Snapshot snapshot) {
@@ -361,23 +398,20 @@ class ApifyUsedListings {
                 if (condition.isEmpty()) continue;
             }
             if (!product.matchesListing(title, condition)) continue;
-            var time = timeBefore(row.path("postedAt"), checkedAt);
+            var time = UsedListingSources.timestampAtOrBefore(row.path("postedAt"), checkedAt);
             // The Bunjang and Joongna Actors return the marketplace's latest activity in postedAt.
             var postedAt = market == Market.DAANGN ? time : null;
-            var updatedAt = timeBefore(row.path(market == Market.DAANGN ? "boostedAt" : "updatedAt"), checkedAt);
+            var boostedAt = UsedListingSources.timestampAtOrBefore(row.path("boostedAt"), checkedAt);
+            var updatedAt = market == Market.DAANGN ? boostedAt
+                    : UsedListingSources.timestampAtOrBefore(row.path("updatedAt"), checkedAt);
             if (updatedAt == null && market != Market.DAANGN) updatedAt = time;
             if (postedAt != null && updatedAt != null && !updatedAt.isAfter(postedAt)) updatedAt = null;
             var area = market == Market.DAANGN ? row.path("region").asText("").strip() : "";
             offers.putIfAbsent(url, new Offer(market, title, price, url, condition, postedAt, false, updatedAt,
-                    area.isEmpty() || area.length() > 80 ? null : area));
+                    area.isEmpty() || area.length() > 80 ? null : area, boostedAt));
         }
         return searched && (!queryFailed || !offers.isEmpty())
                 ? new Source(market, State.READY, checkedAt, List.copyOf(offers.values())) : unavailable(market);
-    }
-
-    private static Instant timeBefore(JsonNode value, Instant checkedAt) {
-        var instant = UsedListingSources.timestamp(value);
-        return instant != null && !instant.isAfter(checkedAt) ? instant : null;
     }
 
     private static Source unavailable(Market market) {

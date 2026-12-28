@@ -161,11 +161,16 @@ class UsedListingSources {
     }
 
     static String searchPage(Market market, Product product) {
-        var query = encode(product.query()).replace("+", "%20");
+        if (market == Market.JOONGNA && "ps5-pro".equals(product.id())) return JOONGNA_LATEST_PAGE;
+        return searchPage(market, product.query());
+    }
+
+    static String searchPage(Market market, String term) {
+        var query = encode(term).replace("+", "%20");
         return switch (market) {
             case DAANGN -> "https://www.daangn.com/kr/buy-sell/?search=" + query + "&only_on_sale=true";
             case BUNJANG -> "https://m.bunjang.co.kr/search/products?q=" + query;
-            case JOONGNA -> "ps5-pro".equals(product.id()) ? JOONGNA_LATEST_PAGE : JOONGNA_ORIGIN + "/search/" + query + "?sort=RECENT_SORT";
+            case JOONGNA -> JOONGNA_ORIGIN + "/search/" + query + "?sort=RECENT_SORT";
         };
     }
 
@@ -390,13 +395,12 @@ class UsedListingSources {
             var pid = positiveInteger(row.path("pid"));
             var url = partner && pid > 0 ? "https://m.bunjang.co.kr/products/" + pid : listingUrl(market, row.path("url").asText());
             if (url == null) continue;
-            var postedAt = timestamp(row.path(partner ? "createdAt" : "postedAt"));
-            var updatedAt = timestamp(row.path("updatedAt"));
-            if (updatedAt != null && (updatedAt.isAfter(checkedAt) || (postedAt != null && updatedAt.isBefore(postedAt)))) {
-                updatedAt = null;
-            }
+            var postedAt = timestampAtOrBefore(row.path(partner ? "createdAt" : "postedAt"), checkedAt);
+            var updatedAt = timestampAtOrBefore(row.path("updatedAt"), checkedAt);
+            var boostedAt = timestampAtOrBefore(row.path("boostedAt"), checkedAt);
+            if (updatedAt != null && postedAt != null && updatedAt.isBefore(postedAt)) updatedAt = null;
             offers.putIfAbsent(url, new Offer(market, title, price, url, partner ? conditionLabel(condition) : condition,
-                    postedAt, false, updatedAt));
+                    postedAt, false, updatedAt, null, boostedAt));
         }
         return new Source(market, State.READY, checkedAt, List.copyOf(offers.values()));
     }
@@ -440,6 +444,11 @@ class UsedListingSources {
         } catch (DateTimeParseException ignored) {
             return null;
         }
+    }
+
+    static Instant timestampAtOrBefore(JsonNode value, Instant checkedAt) {
+        var instant = timestamp(value);
+        return instant != null && !instant.isAfter(checkedAt) ? instant : null;
     }
 
     private static String encode(String value) {

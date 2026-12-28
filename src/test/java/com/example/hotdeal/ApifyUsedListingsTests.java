@@ -66,6 +66,9 @@ class ApifyUsedListingsTests {
         assertEquals(ApifyUsedListings.RefreshResult.NOT_DUE, apify.refresh(flip7));
         assertEquals(ApifyUsedListings.RefreshResult.UNAVAILABLE, apify.refresh(used.product("ps5-pro")));
         assertEquals(2, calls.get());
+        var trend = apify.listingTrends(List.of(flip7), NOW).getFirst();
+        assertEquals(0, trend.count());
+        assertNull(trend.average());
 
         var local = used.lookup(flip7, true);
         assertEquals(List.of("https://m.bunjang.co.kr/products/100", "https://web.joongna.com/product/200"),
@@ -74,6 +77,7 @@ class ApifyUsedListingsTests {
         assertTrue(local.apify().sources().get(Market.DAANGN).offers().isEmpty());
         assertEquals(Instant.parse("2026-12-22T05:00:00Z"), local.offers().getFirst().updatedAt());
         assertNull(local.offers().getFirst().postedAt());
+        assertNull(local.offers().getFirst().boostedAt());
         assertTrue(used.lookup(flip7, false).offers().isEmpty());
         assertNull(used.lookup(flip7, false).apify());
 
@@ -191,9 +195,11 @@ class ApifyUsedListingsTests {
         var saved = regional.snapshot(product);
         assertEquals("일산 장항2동·일산 주엽1동·마포 합정동", saved.regionName());
         assertTrue(saved.failed().contains(Market.DAANGN));
+        assertTrue(regional.listingTrends(List.of(product), NOW).isEmpty());
         assertEquals(List.of("합정동"), saved.sources().get(Market.DAANGN).offers().stream().map(Offer::area).toList());
         assertEquals("S급", saved.sources().get(Market.DAANGN).offers().getFirst().condition());
         assertEquals(Instant.parse("2026-12-22T06:00:00Z"), saved.sources().get(Market.DAANGN).offers().getFirst().updatedAt());
+        assertEquals(Instant.parse("2026-12-22T06:00:00Z"), saved.sources().get(Market.DAANGN).offers().getFirst().boostedAt());
         assertEquals(original.snapshot(product).sources().get(Market.BUNJANG), saved.sources().get(Market.BUNJANG));
         assertEquals(1_100, regional.balance().weekly());
     }

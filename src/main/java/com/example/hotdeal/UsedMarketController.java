@@ -7,7 +7,6 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
@@ -21,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import com.example.hotdeal.UsedMarket.ListingPeriod;
 import com.example.hotdeal.UsedMarket.Market;
 import com.example.hotdeal.UsedMarket.Offer;
 import com.example.hotdeal.UsedMarket.Source;
@@ -29,18 +29,24 @@ import com.example.hotdeal.UsedMarket.Summary;
 
 @Controller
 class UsedMarketController {
-    private static final Comparator<Offer> CHEAPEST = Comparator.comparingLong(Offer::price).thenComparing(LATEST_FIRST);
     private static final Comparator<Summary> RECENT_PRODUCT = Comparator.comparing(Summary::latestOffer,
             Comparator.nullsLast(LATEST_FIRST));
     private static final Comparator<Summary> CHEAP_PRODUCT = Comparator.comparing(Summary::lowest,
             Comparator.nullsLast(Comparator.naturalOrder()));
+
+    record DealTrendCard(UsedDealTrends.Trend trend, Map<Market, String> searchPages) {
+        public String defaultSearch() { return searchPages.get(Market.JOONGNA); }
+    }
+
     private final UsedMarket used;
     private final ApifyUsedListings apify;
+    private final RadarService radar;
     private final Clock clock;
 
-    UsedMarketController(UsedMarket used, ApifyUsedListings apify, Clock clock) {
+    UsedMarketController(UsedMarket used, ApifyUsedListings apify, RadarService radar, Clock clock) {
         this.used = used;
         this.apify = apify;
+        this.radar = radar;
         this.clock = clock;
     }
 
@@ -57,10 +63,29 @@ class UsedMarketController {
         model.addAttribute("kinds", kinds);
         var byPrice = "price".equals(sort);
         model.addAttribute("sort", byPrice ? "price" : "latest");
-        model.addAttribute("products", used.summaries(search, selected, !Boolean.TRUE.equals(publicView)).stream()
-                .sorted(byPrice ? CHEAP_PRODUCT : RECENT_PRODUCT).toList());
-        model.addAttribute("now", clock.instant());
+        var localView = !Boolean.TRUE.equals(publicView);
+        var products = used.summaries(search, selected, localView).stream()
+                .sorted(byPrice ? CHEAP_PRODUCT : RECENT_PRODUCT).toList();
+        var now = clock.instant();
+        model.addAttribute("products", products);
+        model.addAttribute("now", now);
+        var trends = UsedDealTrends.find(radar.status().deals(), used.products(), now);
+        model.addAttribute("dealTrends", trends.stream().map(UsedMarketController::dealTrendCard).toList());
+        if (localView) {
+            var tracked = products.stream().map(Summary::product).filter(ApifyUsedListings::tracks).toList();
+            if (!tracked.isEmpty()) model.addAttribute("listingTrends", apify.listingTrends(tracked, now));
+        }
         return "used";
+    }
+
+    private static DealTrendCard dealTrendCard(UsedDealTrends.Trend trend) {
+        var searchPages = new EnumMap<Market, String>(Market.class);
+        for (var market : Market.values()) {
+            var url = trend.product() == null ? UsedListingSources.searchPage(market, trend.name())
+                    : UsedListingSources.searchPage(market, trend.product());
+            searchPages.put(market, url);
+        }
+        return new DealTrendCard(trend, searchPages);
     }
 
     @GetMapping("/used/{id}")
@@ -76,18 +101,17 @@ class UsedMarketController {
         var daangnSearchPages = localView && ApifyUsedListings.tracks(product) ? apify.daangnSearchPages(product) : Map.of();
         var visibleSources = selected == null ? sources : List.of(selected);
         var cheapestFirst = "price".equals(sort);
-        var recentOnly = "24h".equals(period);
+        var listingPeriod = ListingPeriod.fromQuery(period);
+        var latestFirst = listingPeriod.newestFirst();
         var now = clock.instant();
-        var inPeriod = snapshot.offers().stream().filter(offer -> !recentOnly || offer.updatedWithinDay(now)).toList();
+        var inPeriod = snapshot.offers().stream().filter(offer -> listingPeriod.includes(offer, now)).toList();
         var visible = inPeriod.stream().filter(offer -> selected == null || selected.market() == offer.market())
-                .sorted(cheapestFirst ? CHEAPEST : LATEST_FIRST).toList();
+                .sorted(cheapestFirst ? Comparator.comparingLong(Offer::price).thenComparing(latestFirst) : latestFirst).toList();
         var emptyMessage = "아직 공개 시세에서 이 상품의 매물을 확인하지 못했어요.";
         if (visibleSources.stream().anyMatch(Source::ready)) {
-            if (recentOnly) {
+            if (listingPeriod != ListingPeriod.ALL) {
                 var sourceOffers = visibleSources.stream().flatMap(source -> source.offers().stream()).toList();
-                emptyMessage = !sourceOffers.isEmpty() && sourceOffers.stream().noneMatch(offer -> offer.updatedAt() != null)
-                        ? "이 목록에는 갱신 시각이 확인된 매물이 없어요."
-                        : "최근 24시간 안에 갱신된 매물이 없어요.";
+                emptyMessage = listingPeriod.emptyMessage(sourceOffers);
             } else if (product.highGradeOnly()) {
                 emptyMessage = "확인한 목록에 S급·미개봉급 매물이 없어요.";
             } else {
@@ -96,22 +120,24 @@ class UsedMarketController {
         } else if (visibleSources.stream().anyMatch(source -> source.state() == State.UNAVAILABLE)) {
             emptyMessage = "지금은 매물을 조회할 수 없어요.";
         }
-        if (selected != null && selected.market() == Market.DAANGN && !recentOnly && !daangnSearchPages.isEmpty()) {
+        if (selected != null && selected.market() == Market.DAANGN && listingPeriod == ListingPeriod.ALL && !daangnSearchPages.isEmpty()) {
             emptyMessage = "자동 조회에서 매물을 확인하지 못했어요. 동네별 당근 검색에서 확인할 수 있어요.";
         }
 
         model.addAttribute("product", product);
         model.addAttribute("sources", sources);
         model.addAttribute("market", selected == null ? "" : selected.market().key());
-        model.addAttribute("period", recentOnly ? "24h" : null);
+        model.addAttribute("period", listingPeriod.query());
+        model.addAttribute("listingPeriod", listingPeriod);
+        model.addAttribute("listingPeriods", ListingPeriod.values());
         model.addAttribute("sort", cheapestFirst ? "price" : "latest");
         model.addAttribute("offers", visible);
         model.addAttribute("marketCounts", inPeriod.stream().collect(Collectors.groupingBy(Offer::market, Collectors.counting())));
         model.addAttribute("now", now);
         model.addAttribute("refreshMillis", used.refreshMillis(product, localView));
         model.addAttribute("emptyMessage", emptyMessage);
-        var prices = snapshot.offers().stream().map(Offer::price).sorted().toList();
-        model.addAttribute("listingCount", prices.size());
+        var prices = visible.stream().map(Offer::price).sorted().toList();
+        model.addAttribute("listingCount", snapshot.offers().size());
         model.addAttribute("lowest", prices.isEmpty() ? null : prices.getFirst());
         model.addAttribute("median", median(prices));
         model.addAttribute("recentSale", snapshot.recentSale());
@@ -131,9 +157,6 @@ class UsedMarketController {
         }
         model.addAttribute("searchPages", searchPages);
         model.addAttribute("daangnSearchPages", daangnSearchPages);
-        model.addAttribute("basis", Optional.ofNullable(snapshot.joongnaLatest()).or(() -> published)
-                .or(() -> sources.stream().filter(Source::ready).findFirst())
-                .map(Source::checkedLabel).orElse(""));
         return "used";
     }
 

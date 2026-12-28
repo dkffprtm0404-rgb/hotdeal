@@ -1,5 +1,6 @@
 package com.example.hotdeal;
 
+import java.io.IOException;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -8,7 +9,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -17,6 +22,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.json.JsonMapper;
+
+import com.example.hotdeal.UsedMarket.Market;
+import com.example.hotdeal.UsedMarket.Offer;
+import com.example.hotdeal.UsedMarket.Source;
+import com.example.hotdeal.UsedMarket.State;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,8 +36,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"hotdeal.auto-refresh=false", "hotdeal.public-host=radar.example.test", "hotdeal.used.feed-url=",
                 "hotdeal.used.bunjang-access-key=", "hotdeal.used.bunjang-secret-key=", "hotdeal.used.published-prices=false",
-                "hotdeal.used.joongna-latest=false", "hotdeal.used.apify-token="})
+                "hotdeal.used.joongna-latest=false", "hotdeal.used.apify-token=", "hotdeal.used.apify-region-id=392",
+                "hotdeal.used.apify-region-name=역삼1동"})
 class HotdealApplicationTests {
+    private static final Instant USED_CHECKED_AT = Instant.now().minus(Duration.ofMinutes(5));
 
     @TempDir
     static Path dataDir;
@@ -35,8 +48,41 @@ class HotdealApplicationTests {
     int port;
 
     @DynamicPropertySource
-    static void useTemporaryData(DynamicPropertyRegistry registry) {
+    static void useTemporaryData(DynamicPropertyRegistry registry) throws IOException {
         registry.add("hotdeal.data-dir", () -> dataDir.toString());
+        var earlier = USED_CHECKED_AT.minus(Duration.ofDays(2));
+        var oneHourAgo = USED_CHECKED_AT.minus(Duration.ofHours(1));
+        var twoHoursAgo = USED_CHECKED_AT.minus(Duration.ofHours(2));
+        var mostRecentBoost = USED_CHECKED_AT.minus(Duration.ofMinutes(20));
+        var published = earlier.atZone(UsedMarket.SEOUL).toLocalDate();
+        var daangn = new Source(Market.DAANGN, State.READY, USED_CHECKED_AT, List.of(
+                new Offer(Market.DAANGN, "닌텐도 스위치2 본체 신규만", 520_000, "https://www.daangn.com/kr/buy-sell/test-new/", "", oneHourAgo),
+                new Offer(Market.DAANGN, "닌텐도 스위치2 본체 둘 다", 620_000, "https://www.daangn.com/kr/buy-sell/test-both/", "",
+                        twoHoursAgo, false, mostRecentBoost),
+                new Offer(Market.DAANGN, "닌텐도 스위치2 본체 끌어올림만", 570_000, "https://www.daangn.com/kr/buy-sell/test-boosted/", "",
+                        earlier, false, oneHourAgo)));
+        // The older Daangn cache used updatedAt for bumps, while this Bunjang timestamp has no event type.
+        var bunjang = new Source(Market.BUNJANG, State.READY, USED_CHECKED_AT.minus(Duration.ofMinutes(10)), List.of(
+                new Offer(Market.BUNJANG, "닌텐도 스위치2 본체 갱신만", 550_000, "https://m.bunjang.co.kr/products/123", "",
+                        null, false, oneHourAgo)));
+        var sample = new Source(Market.JOONGNA, State.READY, published.atStartOfDay(UsedMarket.SEOUL).toInstant(), List.of(
+                new Offer(Market.JOONGNA, "닌텐도 스위치2 본체 날짜만", 510_000, "https://web.joongna.com/product/123", "",
+                        published.atStartOfDay(UsedMarket.SEOUL).toInstant(), true)), published);
+        var data = new LocalData(dataDir.toString(), JsonMapper.builder().build());
+        data.write("feed.json", new RadarService.Cache(1, List.of(
+                trendPost("arca", "100", "한일 전기 장판 특가", "54,000원", "쿠팡", 3),
+                trendPost("fmkorea", "101", "한일 전기장판", "54,000원", "쿠팡", 2),
+                trendPost("fmkorea", "102", "일월 전기장판", "62,000원", "11번가", 4),
+                trendPost("arca", "103", "신일 전기장판", "59,000원", "지마켓", 29),
+                trendPost("arca", "104", "PS5 Pro 본체", "810,000원", "쿠팡", 1),
+                trendPost("fmkorea", "105", "플스5 프로 본체", "840,000원", "11번가", 3)), USED_CHECKED_AT));
+        data.write("used-apify-switch-2.json", new ApifyUsedListings.Snapshot(USED_CHECKED_AT, "392", "역삼1동",
+                Map.of(Market.DAANGN, daangn, Market.BUNJANG, bunjang, Market.JOONGNA, sample), Set.of(), true));
+    }
+
+    private static DealPost trendPost(String source, String number, String title, String price, String market, long hoursAgo) {
+        return new DealPost(source + ":" + number, source, DealPost.urlFor(source, number), title, price, market,
+                "무료배송", USED_CHECKED_AT.minus(Duration.ofHours(hoursAgo)));
     }
 
     @Test
@@ -108,8 +154,12 @@ class HotdealApplicationTests {
         }
         var usedCatalog = exchange("GET", "/used", publicHost, forwarded);
         assertEquals(200, status(usedCatalog));
-        assertTrue(usedCatalog.contains("href=\"/styles.css?v=3\""));
-        assertEquals(200, status(exchange("GET", "/styles.css?v=3", publicHost, forwarded)));
+        assertTrue(usedCatalog.contains("href=\"/styles.css?v=7\""));
+        assertEquals(200, status(exchange("GET", "/styles.css?v=7", publicHost, forwarded)));
+        assertFalse(usedCatalog.contains("오늘 신규 매물 동향"));
+        var localCatalog = exchange("GET", "/used", "127.0.0.1", "");
+        assertEquals(200, status(localCatalog));
+        assertTrue(localCatalog.contains("오늘 신규 매물 동향"));
         assertTrue(usedCatalog.contains("href=\"/used/ps5-pro\""));
         assertTrue(usedCatalog.contains("href=\"/used/galaxy-z-flip7\""));
         assertTrue(usedCatalog.contains("href=\"/used/wh-1000xm6\""));
@@ -127,6 +177,9 @@ class HotdealApplicationTests {
         assertTrue(usedDetail.contains("1,298,000원"));
         assertTrue(usedDetail.contains("period=24h#used-listings"));
         assertTrue(usedDetail.contains("24시간 이내 갱신"));
+        assertTrue(usedDetail.contains("period=new#used-listings"));
+        assertTrue(usedDetail.contains("period=boosted#used-listings"));
+        assertTrue(usedDetail.contains("조회 기록 없음"));
         assertFalse(usedDetail.contains("src=\"/used.mjs\""));
         assertTrue(usedDetail.contains("아직 공개 시세에서 이 상품의 매물을 확인하지 못했어요."));
         assertFalse(usedDetail.contains("<iframe"));
@@ -167,6 +220,56 @@ class HotdealApplicationTests {
         assertEquals(404, status(exchange("GET", "/api/toss/999/purchase", publicHost, forwarded)));
         assertEquals(403, status(exchange("POST", "/api/toss/999/purchase", publicHost, forwarded)));
         assertEquals(403, status(exchange("GET", "/api/toss/not-a-product/history", publicHost, forwarded)));
+    }
+
+    @Test
+    void showsHotDealTrendsAndBothKindsOfUsedListingLinks() throws Exception {
+        var page = exchange("GET", "/used", "127.0.0.1", "");
+        assertEquals(200, status(page));
+        assertTrue(page.contains("요즘 뜨는 상품"));
+        assertTrue(page.contains("왓딜·딜바고에서 수집한 핫딜 기준"));
+        assertTrue(page.contains("최근 24시간 2건"));
+        assertTrue(page.contains("직전 24시간 1건"));
+        assertTrue(page.contains("href=\"/used/ps5-pro#used-listings\""));
+        var term = "%EC%A0%84%EA%B8%B0%EC%9E%A5%ED%8C%90";
+        assertTrue(page.contains("https://www.daangn.com/kr/buy-sell/?search=" + term + "&amp;only_on_sale=true"));
+        assertTrue(page.contains("https://m.bunjang.co.kr/search/products?q=" + term));
+        assertTrue(page.contains("https://web.joongna.com/search/" + term + "?sort=RECENT_SORT"));
+    }
+
+    @Test
+    void showsMarketplaceTimesAndFiltersByTheConfirmedEvent() throws Exception {
+        var registered = exchange("GET", "/used/switch-2?market=daangn&period=new", "127.0.0.1", "");
+        assertEquals(200, status(registered));
+        assertTrue(registered.contains("장터별 마지막 조회 시각"));
+        var displayedLookup = DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(UsedMarket.SEOUL).format(USED_CHECKED_AT);
+        assertTrue(registered.contains(displayedLookup + " 조회"));
+        assertTrue(registered.contains("기준 공개 표본"));
+        assertTrue(registered.contains("닌텐도 스위치2 본체 신규만"));
+        assertTrue(registered.contains("닌텐도 스위치2 본체 둘 다"));
+        assertTrue(registered.indexOf("본체 신규만") < registered.indexOf("본체 둘 다"));
+        assertTrue(registered.contains("등록 · "));
+        assertFalse(registered.contains("본체 끌어올림만"));
+        assertFalse(registered.contains("본체 날짜만"));
+        assertTrue(registered.contains("<dd>570,000원</dd>"));
+
+        var boosted = exchange("GET", "/used/switch-2?period=boosted", "127.0.0.1", "");
+        assertEquals(200, status(boosted));
+        assertTrue(boosted.contains("본체 둘 다"));
+        assertTrue(boosted.contains("본체 끌어올림만"));
+        assertTrue(boosted.indexOf("본체 둘 다") < boosted.indexOf("본체 끌어올림만"));
+        assertTrue(boosted.contains("끌어올림 · "));
+        assertFalse(boosted.contains("본체 신규만"));
+        assertFalse(boosted.contains("본체 갱신만"));
+        assertTrue(boosted.contains("<dd>595,000원</dd>"));
+
+        var unknown = exchange("GET", "/used/switch-2?market=bunjang&period=boosted", "127.0.0.1", "");
+        assertEquals(200, status(unknown));
+        assertTrue(unknown.contains("끌어올림 시각이 확인된 매물이 없어요."));
+        assertTrue(unknown.contains("가격 미확인"));
+        var updated = exchange("GET", "/used/switch-2?market=bunjang&period=24h", "127.0.0.1", "");
+        assertEquals(200, status(updated));
+        assertTrue(updated.contains("본체 갱신만"));
     }
 
     private String exchange(String method, String path, String host, String headers) throws Exception {

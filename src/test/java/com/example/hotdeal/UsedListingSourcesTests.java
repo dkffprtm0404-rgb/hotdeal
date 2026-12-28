@@ -262,6 +262,24 @@ class UsedListingSourcesTests {
     }
 
     @Test
+    void acceptsOnlyExplicitBoostsAfterRegistrationAndBeforeLookup() {
+        var feed = new UsedListingSources(mapper, CLOCK, "https://feed.example.test/used", "", "", "",
+                (url, limit, accept, authorization) -> json("""
+                        {"checkedAt":"2026-12-17T02:59:00Z","markets":{"joongna":[
+                          {"status":"SELLING","title":"PS5 Pro 본체","price":1200000,"url":"https://web.joongna.com/product/11","postedAt":"2026-12-15T03:00:00Z","boostedAt":"2026-12-17T02:45:00Z"},
+                          {"status":"SELLING","title":"PS5 Pro 본체","price":1200000,"url":"https://web.joongna.com/product/12","postedAt":"2026-12-17T02:40:00Z","boostedAt":"2026-12-17T02:40:00Z"},
+                          {"status":"SELLING","title":"PS5 Pro 본체","price":1200000,"url":"https://web.joongna.com/product/13","boostedAt":"2026-12-17T03:00:00Z"},
+                          {"status":"SELLING","title":"PS5 Pro 본체","price":1200000,"url":"https://web.joongna.com/product/14","updatedAt":"2026-12-17T02:40:00Z"}
+                        ]}}
+                        """));
+        var offers = feed.loadLive(PRODUCT).get(Market.JOONGNA).offers();
+        assertEquals(List.of("https://web.joongna.com/product/11"), offers.stream()
+                .filter(offer -> UsedMarket.ListingPeriod.BOOSTED.includes(offer, CLOCK.instant())).map(Offer::url).toList());
+        assertEquals(List.of("https://web.joongna.com/product/12"), offers.stream()
+                .filter(offer -> UsedMarket.ListingPeriod.NEW.includes(offer, CLOCK.instant())).map(Offer::url).toList());
+    }
+
+    @Test
     void readsLatestJoongnaUpdatesWithoutAKeyAndKeepsThemLocal(@TempDir Path dataDir) {
         var data = """
                 6:["$","$L20",null,{"state":{"queries":[{"queryKey":["postSearchProduct",{"sort":"RECENT_SORT"}],

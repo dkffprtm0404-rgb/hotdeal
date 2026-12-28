@@ -2,6 +2,7 @@ package com.example.hotdeal;
 
 import java.io.IOException;
 import java.net.URI;
+import java.text.Normalizer;
 import java.text.NumberFormat;
 import java.time.Clock;
 import java.time.Duration;
@@ -20,6 +21,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.slf4j.LoggerFactory;
@@ -31,46 +33,66 @@ import org.springframework.stereotype.Service;
 class UsedMarket {
     private static final String GALAXY_Z_FLIP7 = "galaxy-z-flip7";
     private static final long REFRESH_MILLIS = 3 * 60_000;
+    private static final long MIN_PRESET_DEVICE_PRICE = 10_000;
     private static final Duration RECENT_WINDOW = Duration.ofHours(24);
     private static final Pattern PRODUCT_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,63}");
     private static final Pattern PHOTO = Pattern.compile("[a-z0-9][a-z0-9-]{0,63}\\.(?:jpg|png|webp)");
     private static final Pattern HIGH_GRADE = Pattern.compile(
             "(?:(?:미개봉|새것|새거|새상품|새제품)(?:급)?+|미사용|단순개봉|개봉만|개봉새것|최상급|최상품|상태최상|사용감없음|s{1,2}(?:등)?급)(?![이은는도가]?아[님닌니]|x)");
     private static final Set<String> HIGH_GRADE_CONDITIONS = Set.of("new", "likenew", "unopened", "unused", "sealed", "s", "ss");
-    private static final Pattern PHONE_ACCESSORY = Pattern.compile("(?:케이스|필름|강화유리|충전기|스트랩)(?!포함|증정|드림|덤|서비스)");
-    private static final Pattern PHONE_DETAILS = Pattern.compile("자급제|정상해지|공기계|본체|단말기|풀박스|(?:256|512)(?:g|기가)");
+    private static final Pattern LISTING_SEPARATOR = Pattern.compile("((?<=\\d)[^\\p{L}\\p{N}]+(?=\\d))|[^\\p{L}\\p{N}]+");
+    private static final Pattern EXCHANGE = Pattern.compile("<[-=]+>|[↔⇄⇆⇔]|(?:맞교환|교신)(?!불가|안|x)"
+            + "|(?<!배터리)(?<!액정)(?<!리퍼)교환(?:희망|원|구|해요|합니다|하실|만|[.!?)\\]]*$)");
+    private static final Pattern MISSING_DEVICE = Pattern.compile("빈박스|박스(?:만|단품)|본체(?:는|가|를)?(?:없|미포함|제외|빼고)");
+    private static final Pattern DEVICE = Pattern.compile("본체(?!용|전용|호환|커버|케이스|박스|필름|거치대|스탠드|받침대|보호)");
+    private static final Pattern DEVICE_DETAILS = Pattern.compile(
+            "풀박|노박스|자급제|정상해지|공기계|단말기|(?<!\\d)7[01]22(?!\\d)");
+    private static final Pattern BUNDLE = Pattern.compile("(?i)(?<!s)\\+|&|및");
+    private static final Pattern ACCESSORY_DETAIL = Pattern.compile("포함|증정|드림|덤|서비스|부착|없음|미포함|제외");
+    private static final Pattern PHONE_ACCESSORY = Pattern.compile("케이스|필름|강화유리|충전기|케이블|스트랩|렌즈커버");
+    private static final Pattern CONSOLE_ACCESSORY = Pattern.compile(
+            "게임(?!기)|타이틀|카트리지|프로야구|슈퍼마리오파티|스텔라블레이드|다운로드코드|sd카드"
+                    + "|커버|스킨|플레이트|거치대|받침대|스탠드|충전독|충전기|케이블|쿨링팬|케이스|파우치|필름|강화유리"
+                    + "|디스크드라이브|드라이브만|드라이브단품|cfizdd|패드|듀얼센스|조이콘|프로콘|컨트롤러");
+    private static final Map<String, Pattern> ACCESSORIES = Map.of(
+            "ps5-pro", CONSOLE_ACCESSORY, "switch-2", CONSOLE_ACCESSORY,
+            "iphone-15-pro", PHONE_ACCESSORY, GALAXY_Z_FLIP7, PHONE_ACCESSORY,
+            "wh-1000xm6", Pattern.compile("이어패드|쿠션|케이스|파우치|헤드밴드커버|케이블"));
+    private static final Map<String, Pattern> OTHER_MODELS = Map.of(
+            "ps5-pro", Pattern.compile("(?:ps5|플스5|플레이스테이션5)(?:슬림|slim)"),
+            "switch-2", Pattern.compile("(?:스위치|switch)(?:oled|라이트|lite|1(?!\\d))"),
+            "iphone-15-pro", Pattern.compile("(?:아이폰|iphone)(?!15(?!\\d))\\d+"),
+            GALAXY_Z_FLIP7, Pattern.compile("갤럭시[as]\\d{2}|s\\d{2}(?:울트라|ultra|플러스|plus)|(?:폴드|fold)\\d|(?:플립|flip)(?!7(?!\\d))\\d+"),
+            "wh-1000xm6", Pattern.compile("(?:wh1000|소니)xm(?!6(?!\\d))\\d+|wf1000xm\\d+"));
     static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("M월 d일", Locale.KOREAN).withZone(SEOUL);
     private static final DateTimeFormatter KST = DateTimeFormatter.ofPattern("M월 d일 HH:mm", Locale.KOREAN)
             .withZone(SEOUL);
-    static final Comparator<Offer> LATEST_FIRST = Comparator.comparing((Offer offer) -> offer.updatedAt() == null
+    static final Comparator<Offer> LATEST_FIRST = Comparator.comparing((Offer offer) -> offer.lastUpdateAt() == null
                     && (offer.market() != Market.DAANGN || offer.postedAt() == null))
             .thenComparing(Offer::latestAt, Comparator.nullsLast(Comparator.reverseOrder()))
             .thenComparing(Offer::dateOnly);
     private static final List<Product> DEFAULT_PRODUCTS = List.of(
             new Product("ps5-pro", "소니 플레이스테이션 5 프로", "게임기", "PS5 Pro",
                     List.of("PS5 Pro", "플스5프로", "플스프로5", "플스프로", "플레이스테이션5프로"),
-                    List.of("프로야구", "거치대", "수직스탠드", "충전독", "교체커버", "30주년",
-                            "박스만", "빈박스", "본체없음", "패드만", "드라이브만", "드라이브단품", "케이스만",
-                            "스탠드만", "수직받침대", "정품디스크드라이브", "CFI-ZDD", "호환", "매입", "쿨링팬", "세로형케이스", "아크릴케이스"),
+                    List.of("30주년", "호환", "매입"),
                     "플스5-프로", "ps5-pro.jpg",
                     new RetailPrice(1_298_000, "정가", "https://blog.ko.playstation.com/2026/03/27/20260327-ps/")),
             new Product("switch-2", "닌텐도 스위치 2", "게임기", "스위치2 본체",
-                    List.of("닌텐도스위치2", "Nintendo Switch 2"), List.of("호환", "케이스만", "파우치만", "강화유리"),
+                    List.of("닌텐도스위치2", "Nintendo Switch 2"), List.of("호환"),
                     "닌텐도-스위치2-본체", "switch-2.png",
                     new RetailPrice(758_000, "정가", "https://www.nintendo.com/kr/hardware/switch2/lineup/")),
             new Product("iphone-15-pro", "애플 아이폰 15 프로", "전자기기", "아이폰 15 프로",
-                    List.of("iPhone 15 Pro"), List.of("프로맥스", "promax", "케이스", "필름", "부품용", "로즈골드"),
+                    List.of("iPhone 15 Pro"), List.of("프로맥스", "promax", "부품용", "로즈골드"),
                     "아이폰-15-프로", "iphone-15-pro.jpg",
                     new RetailPrice(1_550_000, "128GB 출시가",
                             "https://www.apple.com/kr/newsroom/2023/09/apple-unveils-iphone-15-pro-and-iphone-15-pro-max/")),
             new Product(GALAXY_Z_FLIP7, "삼성 갤럭시 Z 플립7", "전자기기", "플립7",
                     List.of("Z Flip7", "Z7플립", "SM-F766"),
-                    List.of("플립7FE", "Flip7 FE", "SM-F761", "전용케이스", "케이스만", "필름만", "박스만", "빈박스", "본체없음",
-                            "호환", "부품용", "액정불량", "파손", "고장", "매입", "JBL", "제이비엘", "보드게임"),
+                    List.of("플립7FE", "Flip7 FE", "SM-F761", "호환", "부품용", "액정불량", "파손", "고장", "매입", "JBL", "제이비엘", "보드게임"),
                     "갤럭시-z플립-7", "galaxy-z-flip7.jpg", null),
             new Product("wh-1000xm6", "소니 WH-1000XM6", "전자기기", "WH-1000XM6",
-                    List.of("소니 XM6"), List.of("이어패드", "쿠션", "호환", "케이스만", "파우치만", "부품용"), null, "wh-1000xm6.jpg",
+                    List.of("소니 XM6"), List.of("호환", "부품용"), null, "wh-1000xm6.jpg",
                     new RetailPrice(619_000, "출시가", "https://www.sony.co.kr/handler/DisplayNewsList-Detail?noticeNo=34987")));
 
     enum Market {
@@ -86,6 +108,57 @@ class UsedMarket {
 
     enum State {
         READY, DISCONNECTED, UNAVAILABLE
+    }
+
+    enum ListingPeriod {
+        ALL(null, "전체 기간", "", Offer::latestAt),
+        NEW("new", "24시간 신규 등록", "등록", Offer::exactPostedAt),
+        BOOSTED("boosted", "24시간 끌어올림", "끌어올림", Offer::boostedAt),
+        UPDATED("24h", "24시간 이내 갱신", "갱신", Offer::lastUpdateAt);
+
+        private final String query;
+        private final String label;
+        private final String event;
+        private final Function<Offer, Instant> time;
+
+        ListingPeriod(String query, String label, String event, Function<Offer, Instant> time) {
+            this.query = query;
+            this.label = label;
+            this.event = event;
+            this.time = time;
+        }
+
+        static ListingPeriod fromQuery(String query) {
+            return Arrays.stream(values()).filter(period -> Objects.equals(period.query, query)).findFirst().orElse(ALL);
+        }
+
+        public String query() { return query; }
+        public String label() { return label; }
+
+        boolean includes(Offer offer, Instant now) {
+            return this == ALL || Offer.withinDay(time.apply(offer), now);
+        }
+
+        Comparator<Offer> newestFirst() {
+            return this == ALL ? LATEST_FIRST : Comparator.comparing(time, Comparator.reverseOrder());
+        }
+
+        String emptyMessage(List<Offer> offers) {
+            if (!offers.isEmpty() && offers.stream().map(time).allMatch(Objects::isNull)) {
+                return "이 목록에는 " + event + " 시각이 확인된 매물이 없어요.";
+            }
+            return this == BOOSTED ? "최근 24시간 안에 끌어올린 매물이 없어요."
+                    : "최근 24시간 안에 " + event + "된 매물이 없어요.";
+        }
+
+        public String dateTime(Offer offer) {
+            return this == ALL ? offer.dateTime() : Objects.toString(time.apply(offer), null);
+        }
+
+        public String dateLabel(Offer offer, Instant now) {
+            return this == ALL || this == UPDATED ? offer.detailDateLabel(now)
+                    : Offer.timedLabel(time.apply(offer), now, event);
+        }
     }
 
     record RetailPrice(long amount, String label, String url) {
@@ -122,14 +195,46 @@ class UsedMarket {
         public boolean highGradeOnly() { return GALAXY_Z_FLIP7.equals(id); }
 
         boolean matchesListing(String title, String condition) {
-            var name = normalized(title);
-            if (name.contains("삽니다") || name.contains("구합니다") || name.contains("구매합니다") || name.contains("구해봐요")
-                    || (!name.contains(normalized(query)) && aliases.stream().map(UsedMarket::normalized).noneMatch(name::contains))
-                    || exclude.stream().map(UsedMarket::normalized).anyMatch(name::contains)) return false;
+            if (!matchesItemTitle(title)) return false;
             if (!highGradeOnly()) return true;
-            if (PHONE_ACCESSORY.matcher(name).find() && !PHONE_DETAILS.matcher(name).find()) return false;
-            var grade = normalized(condition);
-            return HIGH_GRADE_CONDITIONS.contains(grade) || HIGH_GRADE.matcher(grade).find() || HIGH_GRADE.matcher(name).find();
+            var grade = condition == null ? "" : normalized(condition);
+            return HIGH_GRADE_CONDITIONS.contains(grade) || HIGH_GRADE.matcher(grade).find()
+                    || HIGH_GRADE.matcher(listingKey(title).replace(" ", "")).find();
+        }
+
+        boolean matchesItemTitle(String title) {
+            var key = listingKey(title);
+            var name = key.replace(" ", "");
+            if (name.contains("삽니다") || name.contains("구합니다") || name.contains("구매합니다") || name.contains("구해봐요")
+                    || !mentionsModel(key) || EXCHANGE.matcher(DealGroups.fold(title)).find()
+                    || exclude.stream().map(UsedMarket::normalized).anyMatch(name::contains)) return false;
+            var otherModel = OTHER_MODELS.get(id);
+            var accessory = ACCESSORIES.get(id);
+            if (otherModel != null && otherModel.matcher(key).find()) return false;
+            return accessory == null || (!MISSING_DEVICE.matcher(name).find() && !accessoryOnly(title, name, accessory));
+        }
+
+        boolean matchesOffer(Offer offer) {
+            // A nominal asking price is not useful for comparing the preset devices.
+            return offer.title() != null && (!ACCESSORIES.containsKey(id) || offer.price() >= MIN_PRESET_DEVICE_PRICE)
+                    && matchesListing(offer.title(), offer.condition());
+        }
+
+        private boolean mentionsModel(String key) {
+            return containsModel(key, listingKey(query))
+                    || aliases.stream().map(UsedMarket::listingKey).anyMatch(alias -> containsModel(key, alias));
+        }
+
+        private boolean accessoryOnly(String title, String name, Pattern accessory) {
+            var item = accessory.matcher(name);
+            if (!item.find() || DEVICE.matcher(name).find()
+                    || DEVICE_DETAILS.matcher(name).region(0, item.start()).find()
+                    || ACCESSORY_DETAIL.matcher(name).region(item.end(), name.length()).lookingAt()) return false;
+
+            var bundle = BUNDLE.matcher(title);
+            if (!bundle.find()) return true;
+            var mainItem = listingKey(title.substring(0, bundle.start()));
+            return !mentionsModel(mainItem) || accessory.matcher(mainItem).find();
         }
 
         boolean matchesSearch(String text) {
@@ -139,7 +244,11 @@ class UsedMarket {
     }
 
     record Offer(Market market, String title, long price, String url, String condition, Instant postedAt, boolean dateOnly,
-                 Instant updatedAt, String area) {
+                 Instant updatedAt, String area, Instant boostedAt) {
+        Offer {
+            if (boostedAt != null && postedAt != null && !boostedAt.isAfter(postedAt)) boostedAt = null;
+        }
+
         Offer(Market market, String title, long price, String url, String condition, Instant postedAt) {
             this(market, title, price, url, condition, postedAt, false, null);
         }
@@ -150,15 +259,25 @@ class UsedMarket {
 
         Offer(Market market, String title, long price, String url, String condition, Instant postedAt, boolean dateOnly,
               Instant updatedAt) {
-            this(market, title, price, url, condition, postedAt, dateOnly, updatedAt, null);
+            this(market, title, price, url, condition, postedAt, dateOnly, updatedAt, null, null);
         }
 
-        Instant latestAt() { return updatedAt == null ? postedAt : updatedAt; }
+        Instant exactPostedAt() { return dateOnly ? null : postedAt; }
+
+        Instant lastUpdateAt() {
+            return boostedAt != null && (updatedAt == null || boostedAt.isAfter(updatedAt)) ? boostedAt : updatedAt;
+        }
+
+        Instant latestAt() {
+            var lastUpdate = lastUpdateAt();
+            return lastUpdate == null ? postedAt : lastUpdate;
+        }
 
         public String postedLabel() { return postedAt == null ? "" : (dateOnly ? DAY : KST).format(postedAt); }
 
         public String dateTime() {
-            if (updatedAt != null) return updatedAt.toString();
+            var lastUpdate = lastUpdateAt();
+            if (lastUpdate != null) return lastUpdate.toString();
             if (postedAt == null) return null;
             return dateOnly ? postedAt.atZone(SEOUL).toLocalDate().toString() : postedAt.toString();
         }
@@ -167,12 +286,12 @@ class UsedMarket {
             return withinDay(postedAt, now);
         }
 
-        public boolean newListing(Instant now) { return !dateOnly && postedWithinDay(now); }
+        public boolean newListing(Instant now) { return withinDay(exactPostedAt(), now); }
 
-        public boolean updatedWithinDay(Instant now) { return withinDay(updatedAt, now); }
+        public boolean updatedWithinDay(Instant now) { return withinDay(lastUpdateAt(), now); }
 
         public boolean recentActivity(Instant now) {
-            return updatedAt == null ? newListing(now) : updatedWithinDay(now);
+            return newListing(now) || updatedWithinDay(now);
         }
 
         private String ageLabel(Instant now) {
@@ -196,21 +315,29 @@ class UsedMarket {
         }
 
         public String latestLabel(Instant now) {
-            if (updatedAt != null) {
-                var time = updatedWithinDay(now) ? relativeTime(updatedAt, now) : KST.format(updatedAt);
-                return time + " 갱신";
+            var lastUpdate = lastUpdateAt();
+            if (lastUpdate != null) {
+                var time = withinDay(lastUpdate, now) ? relativeTime(lastUpdate, now) : KST.format(lastUpdate);
+                return time + " " + updateLabel(lastUpdate);
             }
             return (newListing(now) ? "새 매물 " : "최근 등록 ") + ageLabel(now);
         }
 
         public String detailDateLabel(Instant now) {
-            if (updatedAt != null) {
-                var absolute = KST.format(updatedAt);
-                return updatedWithinDay(now) ? relativeTime(updatedAt, now) + " 갱신 · " + absolute : absolute + " 갱신";
-            }
+            var lastUpdate = lastUpdateAt();
+            if (lastUpdate != null) return timedLabel(lastUpdate, now, updateLabel(lastUpdate));
             var age = ageLabel(now);
             var posted = postedLabel();
             return age.equals(posted) ? posted : age + " · " + posted;
+        }
+
+        private String updateLabel(Instant lastUpdate) {
+            return lastUpdate.equals(boostedAt) ? "끌어올림" : "갱신";
+        }
+
+        private static String timedLabel(Instant time, Instant now, String label) {
+            var absolute = KST.format(time);
+            return withinDay(time, now) ? relativeTime(time, now) + " " + label + " · " + absolute : absolute + " " + label;
         }
     }
 
@@ -220,9 +347,21 @@ class UsedMarket {
         }
 
         public boolean ready() { return state == State.READY; }
+
+        Source matching(Product product) {
+            var matching = offers.stream().filter(product::matchesOffer).toList();
+            return matching.size() == offers.size() ? this : new Source(market, state, checkedAt, matching, publishedOn);
+        }
+
         public String checkedLabel() {
             if (publishedOn != null) return DAY.format(publishedOn) + " 기준";
             return checkedAt == null ? "" : KST.format(checkedAt) + " 조회";
+        }
+
+        public String lastLookupLabel() {
+            if (publishedOn != null) return checkedLabel() + " 공개 표본";
+            if (checkedAt != null) return checkedLabel();
+            return state == State.UNAVAILABLE ? "조회 실패" : "조회 기록 없음";
         }
     }
 
@@ -271,10 +410,15 @@ class UsedMarket {
         this.clock = clock;
         this.autoRefresh = autoRefresh;
         this.apifyAutoRefresh = apifyAutoRefresh;
+        this.products.forEach(apify::seedListingHistory);
     }
 
     List<String> kinds() {
         return products.stream().map(Product::kind).distinct().toList();
+    }
+
+    List<Product> products() {
+        return products;
     }
 
     Product product(String id) {
@@ -311,8 +455,10 @@ class UsedMarket {
             live = local;
         }
         var result = sources.withPublishedPrices(product, live, regionalDaangn);
-        var offers = result.sources().stream().flatMap(source -> source.offers().stream()).toList();
-        return new Snapshot(result.sources(), offers, result.recentSale(),
+        // Saved source results can predate the current title rules.
+        var matchingSources = result.sources().stream().map(source -> source.matching(product)).toList();
+        var offers = matchingSources.stream().flatMap(source -> source.offers().stream()).toList();
+        return new Snapshot(matchingSources, offers, result.recentSale(),
                 localJoongna != null && localJoongna.ready() ? localJoongna : null, localApify);
     }
 
@@ -420,5 +566,21 @@ class UsedMarket {
 
     private static String normalized(String value) {
         return DealGroups.fold(value).replaceAll("[^\\p{L}\\p{N}]", "");
+    }
+
+    private static String listingKey(String title) {
+        var folded = Normalizer.normalize(title, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        // Keep separate numbers apart, e.g. Switch 21 versus Switch 2 2026.
+        return LISTING_SEPARATOR.matcher(folded).replaceAll(separator -> separator.group(1) == null ? "" : " ");
+    }
+
+    private static boolean containsModel(String title, String model) {
+        if (model.isEmpty()) return false;
+        var endsWithNumber = Character.isDigit(model.charAt(model.length() - 1));
+        for (int offset = title.indexOf(model); offset >= 0; offset = title.indexOf(model, offset + 1)) {
+            var end = offset + model.length();
+            if (!endsWithNumber || end == title.length() || !Character.isDigit(title.charAt(end))) return true;
+        }
+        return false;
     }
 }
