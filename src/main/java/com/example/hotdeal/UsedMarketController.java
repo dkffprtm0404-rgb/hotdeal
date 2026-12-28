@@ -3,6 +3,7 @@ package com.example.hotdeal;
 import static com.example.hotdeal.UsedMarket.LATEST_FIRST;
 
 import java.time.Clock;
+import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
@@ -29,6 +30,8 @@ import com.example.hotdeal.UsedMarket.Summary;
 
 @Controller
 class UsedMarketController {
+    private static final DateTimeFormatter DEAL_CHECK_TIME = DateTimeFormatter.ofPattern("M월 d일 HH:mm")
+            .withZone(UsedMarket.SEOUL);
     private static final Comparator<Summary> RECENT_PRODUCT = Comparator.comparing(Summary::latestOffer,
             Comparator.nullsLast(LATEST_FIRST));
     private static final Comparator<Summary> CHEAP_PRODUCT = Comparator.comparing(Summary::lowest,
@@ -69,8 +72,11 @@ class UsedMarketController {
         var now = clock.instant();
         model.addAttribute("products", products);
         model.addAttribute("now", now);
-        var trends = UsedDealTrends.find(radar.status().deals(), used.products(), now);
-        model.addAttribute("dealTrends", trends.stream().map(UsedMarketController::dealTrendCard).toList());
+        var feed = radar.status();
+        var trends = UsedDealTrends.find(feed.deals(), used.products(), now);
+        model.addAttribute("dealTrendRows", trends.stream().map(UsedMarketController::dealTrendCard).toList());
+        model.addAttribute("dealCheckedAt", feed.checkedAt());
+        model.addAttribute("dealCheckedLabel", feed.checkedAt() == null ? "" : DEAL_CHECK_TIME.format(feed.checkedAt()));
         if (localView) {
             var tracked = products.stream().map(Summary::product).filter(ApifyUsedListings::tracks).toList();
             if (!tracked.isEmpty()) model.addAttribute("listingTrends", apify.listingTrends(tracked, now));

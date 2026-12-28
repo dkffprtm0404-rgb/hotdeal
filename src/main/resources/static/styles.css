@@ -435,10 +435,10 @@ h1, h2, p { margin: 0; }
 .used-topbar .topbar-inner { min-height: 64px; }
 .used-topbar .site-tabs { align-self: stretch; align-items: stretch; gap: 24px; }
 .used-topbar .site-tabs a { display: flex; align-items: center; padding: 4px; }
-.used-page { max-width: 1088px; padding-block: 20px 40px; }
+.used-page { max-width: 1088px; padding-block: 24px 40px; }
 .used-page h1 { font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1.2; letter-spacing: -.025em; text-wrap: balance; }
 .used-muted { color: var(--muted); font-size: .875rem; }
-.used-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; margin-bottom: 12px; }
+.used-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 16px; }
 .used-intro h1 { font-size: clamp(1.55rem, 3vw, 2.1rem); }
 .used-search { display: flex; flex: 1 1 260px; max-width: 408px; min-width: 0; gap: 8px; }
 .used-search .search { width: auto; flex: 1 1 auto; min-width: 0; min-height: 44px; background: var(--surface); }
@@ -446,28 +446,55 @@ h1, h2, p { margin: 0; }
 .used-trends { display: grid; gap: 8px; margin-bottom: 16px; padding: 12px 16px; }
 .used-trends header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
 .used-trends h2 { font-size: 1rem; }
-.used-trend-list, .used-deal-trend-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
+.used-trend-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
 .used-trend-list a { display: grid; gap: 3px; height: 100%; padding: 9px 10px; border: 1px solid var(--soft-line); border-radius: 8px; text-decoration: none; }
 .used-trend-list a:hover { border-color: var(--green); }
 .used-trend-list a > strong { font-size: .875rem; }
 .used-trend-list .used-muted { font-size: .76rem; }
 .used-trend-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-variant-numeric: tabular-nums; }
 .used-trend-increase { color: var(--green); font-weight: 700; font-size: .76rem; }
-.used-deal-trend-list > li { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 9px 10px; border: 1px solid var(--soft-line); border-radius: 8px; }
-.used-deal-trend-name { width: fit-content; font-size: .9rem; font-weight: 700; text-underline-offset: 3px; }
-.used-deal-trend-list .used-trend-count { font-size: .78rem; }
-.used-deal-trend-markets { display: flex; flex-wrap: wrap; gap: 3px 9px; font-size: .78rem; }
-.used-deal-trend-markets a { padding-block: 2px; color: var(--green); text-underline-offset: 3px; }
+.used-deal-trends { margin-bottom: 16px; }
+.used-deal-trends-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 4px 16px; padding: 16px 20px 12px; }
+.used-deal-trends-header h2 { font-size: 1.125rem; font-weight: 700; }
+.used-deal-trends-header p, .used-deal-checked { color: var(--muted); font-size: .8125rem; }
+.used-deal-checked { font-variant-numeric: tabular-nums; }
+.used-deal-empty { margin: 0; padding: 12px 20px 16px; border-top: 1px solid var(--soft-line); }
+.used-deal-table { width: 100%; border-collapse: collapse; text-align: start; }
+.used-deal-table :is(th, td) { padding: 8px 16px; border-top: 1px solid var(--soft-line); text-align: start; }
+.used-deal-table tr > :first-child { padding-inline-start: 20px; }
+.used-deal-table tr > :last-child { padding-inline-end: 20px; }
+.used-deal-table thead { background: #f6f8f6; color: var(--muted); font-size: .8125rem; }
+.used-deal-table thead th { font-weight: 600; }
+.used-deal-table tbody tr:hover, .used-deal-table tbody tr:focus-within { background: #f8faf8; }
+.used-deal-table .used-deal-number { width: 108px; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.used-deal-table .used-deal-action { width: 96px; text-align: end; }
+.used-deal-recent, .used-deal-change { font-weight: 700; }
+.used-deal-previous, .used-deal-evidence { color: var(--muted); }
+.used-deal-change { color: var(--green); }
+.used-deal-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.used-deal-trend-name { font-size: .9375rem; font-weight: 700; text-decoration: none; text-underline-offset: 3px; }
+.used-deal-trend-name:hover { color: var(--green); text-decoration: underline; }
+.used-deal-evidence { font-size: .75rem; font-weight: 400; text-underline-offset: 3px; }
+.used-deal-market { position: relative; display: inline-block; text-align: start; }
+.used-deal-market summary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; list-style: none; background: var(--surface); font-size: .8125rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.used-deal-market summary::-webkit-details-marker { display: none; }
+.used-deal-market summary::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border-inline-end: 1.5px solid currentColor; border-block-end: 1.5px solid currentColor; transform: rotate(45deg); }
+.used-deal-market[open] summary, .used-deal-market summary:hover { border-color: var(--green); color: var(--green); }
+.used-deal-market[open] summary::after { margin-top: 3px; transform: rotate(225deg); }
+.used-deal-market-links { position: absolute; z-index: 2; inset-block-start: calc(100% + 4px); inset-inline-end: 0; min-width: 132px; padding: 4px; margin: 0; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 12px #18221b14; }
+.used-deal-market-links a { display: flex; align-items: center; min-height: 40px; padding: 4px 8px; border-radius: 4px; font-size: .875rem; text-decoration: none; }
+.used-deal-market-links a:hover, .used-deal-market-links a:focus-visible { background: var(--accent); color: var(--green); }
 .used-catalog-controls {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px 16px;
+  gap: 8px 20px;
   margin-bottom: 12px;
-  padding-bottom: 10px;
+  padding-block: 4px 12px;
   border-bottom: 1px solid var(--line);
 }
+.used-catalog-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.used-catalog-title h2 { font-size: 1.125rem; font-weight: 700; }
 .used-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .used-chips a {
   display: inline-flex;
@@ -489,8 +516,7 @@ h1, h2, p { margin: 0; }
   color: var(--green);
 }
 .used-chips .count { padding: 0; }
-.used-results-heading, .used-listings-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
-.used-results-heading p { color: var(--muted); font-size: .875rem; font-weight: 600; }
+.used-listings-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
 .used-sort { display: flex; align-items: center; flex-wrap: wrap; column-gap: 12px; }
 .used-sort a { padding-block: 8px; color: var(--muted); font-size: .875rem; font-weight: 500; text-decoration: none; }
 .used-sort a:hover, .used-sort a[aria-current="page"] { color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
@@ -591,10 +617,22 @@ h1, h2, p { margin: 0; }
   .used-summary { grid-template-columns: minmax(152px, 30%) minmax(0, 1fr); }
 }
 @media (max-width: 500px) {
-  .used-page { padding-block: 14px 28px; }
-  .used-intro { margin-bottom: 10px; }
-  .used-results-heading { width: 100%; }
-  .used-catalog-controls { gap: 2px 12px; margin-bottom: 8px; padding-bottom: 4px; }
+  .used-page { padding-block: 16px 28px; }
+  .used-intro { margin-bottom: 12px; }
+  .used-deal-trends-header { padding: 12px; }
+  .used-deal-empty { padding-inline: 12px; }
+  .used-deal-checked { font-size: .75rem; }
+  .used-deal-table :is(th, td) { padding: 8px 4px; }
+  .used-deal-table tr > :first-child { padding-inline-start: 12px; }
+  .used-deal-table tr > :last-child { padding-inline-end: 12px; }
+  .used-deal-table .used-deal-number { width: 48px; font-size: .8125rem; }
+  .used-deal-table thead .used-deal-number { font-size: .75rem; }
+  .used-deal-table thead .used-deal-number span { display: block; }
+  .used-deal-table .used-deal-action { width: 72px; }
+  .used-deal-item { flex-direction: column; gap: 4px; }
+  .used-deal-market summary { min-height: 40px; gap: 4px; padding-inline: 8px; }
+  .used-catalog-controls { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; margin-bottom: 8px; }
+  .used-catalog-controls .used-chips { grid-column: 1 / -1; grid-row: 2; }
   .used-catalog { gap: 8px; }
   .used-card .used-art { height: clamp(102px, 30vw, 134px); }
   .used-art img { padding: 8px; }

@@ -154,8 +154,8 @@ class HotdealApplicationTests {
         }
         var usedCatalog = exchange("GET", "/used", publicHost, forwarded);
         assertEquals(200, status(usedCatalog));
-        assertTrue(usedCatalog.contains("href=\"/styles.css?v=7\""));
-        assertEquals(200, status(exchange("GET", "/styles.css?v=7", publicHost, forwarded)));
+        assertTrue(usedCatalog.contains("href=\"/styles.css?v=8\""));
+        assertEquals(200, status(exchange("GET", "/styles.css?v=8", publicHost, forwarded)));
         assertFalse(usedCatalog.contains("오늘 신규 매물 동향"));
         var localCatalog = exchange("GET", "/used", "127.0.0.1", "");
         assertEquals(200, status(localCatalog));
@@ -227,9 +227,14 @@ class HotdealApplicationTests {
         var page = exchange("GET", "/used", "127.0.0.1", "");
         assertEquals(200, status(page));
         assertTrue(page.contains("요즘 뜨는 상품"));
-        assertTrue(page.contains("왓딜·딜바고에서 수집한 핫딜 기준"));
-        assertTrue(page.contains("최근 24시간 2건"));
-        assertTrue(page.contains("직전 24시간 1건"));
+        assertTrue(page.contains("왓딜·딜바고 핫딜 게시글 기준"));
+        assertTrue(page.contains("class=\"used-deal-number used-deal-recent\">2건"));
+        assertTrue(page.contains("class=\"used-deal-number used-deal-previous\">1건"));
+        assertTrue(page.contains("class=\"used-deal-number used-deal-change\">+1건"));
+        assertTrue(page.contains("https://arca.live/b/hotdeal/100"));
+        assertTrue(page.contains("전기장판 중고 장터 선택"));
+        assertTrue(page.contains(DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(UsedMarket.SEOUL)
+                .format(USED_CHECKED_AT) + " 수집"));
         assertTrue(page.contains("href=\"/used/ps5-pro#used-listings\""));
         var term = "%EC%A0%84%EA%B8%B0%EC%9E%A5%ED%8C%90";
         assertTrue(page.contains("https://www.daangn.com/kr/buy-sell/?search=" + term + "&amp;only_on_sale=true"));
