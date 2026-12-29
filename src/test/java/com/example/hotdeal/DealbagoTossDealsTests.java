@@ -54,6 +54,27 @@ class DealbagoTossDealsTests {
     }
 
     @Test
+    void readsOnlyProductImagesFromTheDailyCardsAndKeepsThemWhenReviewsAreUpdated() throws IOException {
+        var image = "https://cdn.dealbago.com/toss/2026/product.webp";
+        var first = card("101", "하루특가", "김치", "10,800원");
+        var duplicate = first.replace("<h3>", "<img src=\"" + image + "\"><h3>")
+                .replace("</a>", "<span>리뷰 300</span></a>");
+        var unsafe = card("102", "하루특가", "다른 상품", "9,000원")
+                .replace("<h3>", "<img src=\"https://cdn.dealbago.com.evil.test/toss/product.webp\"><h3>");
+        var traversal = card("103", "하루특가", "세 번째 상품", "8,000원")
+                .replace("<h3>", "<img src=\"https://cdn.dealbago.com/toss/../other.webp\"><h3>");
+        var page = "<h1>토스 특가</h1>" + first + duplicate + unsafe + traversal
+                + chunks(ending("101", END) + ending("102", END) + ending("103", END));
+
+        var deals = DealbagoTossDeals.parse(page, MAPPER, NOW, Map.of());
+        assertEquals(image, deals.getFirst().imageUrl());
+        assertEquals(image, deals.getFirst().withReviews(new DealbagoTossDeals.Reviews(4.9, 300, true)).imageUrl());
+        assertFalse(MAPPER.valueToTree(deals.getFirst()).has("imageUrl"));
+        assertNull(deals.get(1).imageUrl());
+        assertNull(deals.get(2).imageUrl());
+    }
+
+    @Test
     void recommendsOnlyProductsMeetingBothReviewThresholds() {
         var product = "<h1>상품</h1><p class=\"reviews\">★ <!-- -->%s<!-- --> · 리뷰 <!-- -->%s<!-- -->개</p>";
         assertEquals(new DealbagoTossDeals.Reviews(4.8, 300, true),

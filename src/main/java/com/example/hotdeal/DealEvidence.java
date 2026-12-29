@@ -51,9 +51,10 @@ class DealEvidence {
     private static final Set<String> STOCK_MARKETS = Set.of("11번가", "11st", "롯데on", "롯데온", "컬리", "마켓컬리");
     private static final Map<String, List<String>> IMAGE_ROOTS = Map.of(
             "arca", List.of("https://ac.arca.live/"),
-            "fmkorea", List.of("https://image.fmkorea.com/files/attach/"),
+            "fmkorea", List.of("https://image.fmkorea.com/files/attach/", "https://ext.fmkorea.org/files/attach/"),
             "quasarzone", List.of("https://img2.quasarzone.com/qb_saleinfo/", "https://img2.quasarzone.com/editor/"),
-            "ruliweb", List.of("https://i1.ruliweb.com/ori/", "https://i2.ruliweb.com/ori/", "https://i3.ruliweb.com/ori/"),
+            "ruliweb", List.of("https://i1.ruliweb.com/ori/", "https://i2.ruliweb.com/ori/", "https://i3.ruliweb.com/ori/",
+                    "https://i1.ruliweb.com/img/", "https://i2.ruliweb.com/img/", "https://i3.ruliweb.com/img/"),
             "clien", List.of("https://edgio.clien.net/F01/"));
     private static final Reactions NO_REACTIONS = new Reactions(0, 0, 0, 0, 0, 0, false);
 
@@ -150,12 +151,16 @@ class DealEvidence {
     }
 
     synchronized Map<String, Result> view(List<DealGroups.Group> deals) {
+        return view(deals, Map.of());
+    }
+
+    synchronized Map<String, Result> view(List<DealGroups.Group> deals, Map<String, String> images) {
         var now = clock.instant();
         var results = new HashMap<String, Result>();
         for (var group : deals) {
             for (var post : group.posts()) {
                 var entry = entries.get(post.id());
-                var result = result(post, entry, now);
+                var result = withImage(result(post, entry, now), images.get(post.id()));
                 if ((entry != null && entry.checkedAt().isAfter(now.minus(RECENT))) || result.stockCheckedAt() != null
                         || result.expiresAt() != null || result.increasedPrice() != null || result.imageUrl() != null) {
                     results.put(post.id(), result);
@@ -163,6 +168,16 @@ class DealEvidence {
             }
         }
         return results;
+    }
+
+    static Result withImage(Result result, String imageUrl) {
+        if (imageUrl == null) return result;
+        if (result == null) {
+            return new Result(UNKNOWN, null, UNKNOWN, null, NO_REACTIONS, null, null, null, false, null, imageUrl);
+        }
+        return new Result(result.boardStatus(), result.statusBasis(), result.stock(), result.stockMarket(),
+                result.reactions(), result.checkedAt(), result.stockCheckedAt(), result.expiresAt(),
+                result.saleExpired(), result.increasedPrice(), imageUrl);
     }
 
     @Scheduled(initialDelay = 8_000, fixedDelay = 45_000)
@@ -513,7 +528,9 @@ class DealEvidence {
     }
 
     static String imageSources() {
-        return String.join(" ", IMAGE_ROOTS.values().stream().flatMap(List::stream).sorted().toList());
+        return String.join(" ", java.util.stream.Stream.concat(
+                IMAGE_ROOTS.values().stream().flatMap(List::stream),
+                java.util.stream.Stream.of(WhatDealImages.IMAGE_ROOT, DealbagoTossDeals.IMAGE_ROOT)).sorted().toList());
     }
 
     private static String articleImage(String source, URI article, String html) {
@@ -523,13 +540,19 @@ class DealEvidence {
         while (images.find()) {
             var image = imageAddress(article, images);
             if (image == null) continue;
-            var path = image.getRawPath();
             var url = image.toString();
-            if (path != null && IMAGE_PATH.matcher(path).matches() && roots.stream().anyMatch(url::startsWith)) {
+            if (isSourceImage(source, image)) {
                 return source.equals("clien") ? clienThumbnail(article, image, html) : url;
             }
         }
         return null;
+    }
+
+    static boolean isSourceImage(String source, URI image) {
+        var roots = IMAGE_ROOTS.get(source);
+        var path = image.getRawPath();
+        return roots != null && path != null && image.normalize().equals(image) && IMAGE_PATH.matcher(path).matches()
+                && roots.stream().anyMatch(image.toString()::startsWith);
     }
 
     private static String clienThumbnail(URI article, URI image, String html) {

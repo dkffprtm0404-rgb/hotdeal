@@ -44,12 +44,15 @@ const tossAffiliateAlerts = byId('toss-affiliate-alerts');
 const refresh = byId('refresh');
 const search = byId('search');
 const filters = [...byId('filters').querySelectorAll('button')];
+const categories = [...byId('category-filters').querySelectorAll('button')];
+const dealViews = [...byId('deal-views').querySelectorAll('button')];
 const hideEnded = byId('hide-ended');
 const hideEvents = byId('hide-events');
 const hideHousehold = byId('hide-household');
-const category = byId('category');
 const feedList = byId('deals');
 const emptyFeed = byId('empty-feed');
+const emptyMessage = byId('empty-feed-message');
+const emptyShowList = byId('empty-show-list');
 const template = byId('deal-template');
 const keywordInput = byId('new-keyword');
 const keywordList = byId('keywords');
@@ -61,6 +64,10 @@ const toast = byId('toast');
 
 let snapshot = { deals: [] };
 let sourceFilter = 'all';
+let categoryFilter = 'all';
+let dealView = 'photos';
+const failedPhotos = new Set();
+let photoRedraw = 0;
 let limit = PAGE_SIZE;
 let busy = false;
 let apiError = '';
@@ -294,7 +301,7 @@ function renderPriceHistory(target, history) {
   const basis = history.shippingIncluded ? '배송 포함' : '상품가 기준';
   const reference = sameReference ? '1년 기록 최저·최근 비교가 ' : '1년 기록 최저 ';
   const lowest = historyReference(history.previousLow, currency, history.lowestAt, history.lowestMarket, lowestPack);
-  target.textContent = '📉 ' + reference + lowest + ' · ' + basis;
+  target.textContent = reference + lowest + ' · ' + basis;
   target.title = '최근 1년 수집 기록 · 비교 가능한 가격이 있었던 ' + history.observedDays + '일'
     + (recent ? ' · 최근 비교가는 30일 이내 직전 등록가' : '');
 
@@ -326,7 +333,7 @@ function renderDealInsights(row, post, recommendedPost) {
     past.dataset.position = history.position;
     past.hidden = false;
   } else if (post.price) {
-    past.textContent = '📉 1년 최저가 비교 기록 없음';
+    past.textContent = '1년 최저가 비교 기록 없음';
     past.hidden = false;
   }
 
@@ -680,8 +687,14 @@ async function showTossPriceHistory(post, productId) {
   }
 }
 
-function dealRow(deal) {
+function dealImages(deal, post = displayedPost(deal)) {
+  return [...new Set([post, ...deal.posts].map(item => snapshot.evidence?.[item.id]?.imageUrl)
+    .filter(url => url && !failedPhotos.has(url)))];
+}
+
+function dealRow(deal, openDetails) {
   const row = template.content.firstElementChild.cloneNode(true);
+  row.dataset.dealId = deal.id;
   const post = displayedPost(deal);
   const title = row.querySelector('.deal-title');
   title.textContent = post.title;
@@ -728,15 +741,35 @@ function dealRow(deal) {
   } else {
     renderDealInsights(row, post, deal.posts.find(hasGoodReactions));
   }
-  const thumbnail = row.querySelector('.deal-thumbnail');
-  const images = [...new Set([post, ...deal.posts].map(item => snapshot.evidence?.[item.id]?.imageUrl).filter(Boolean))];
+  const details = row.querySelector('.deal-details');
+  details.hidden = !details.querySelector('.deal-check, .deal-offers:not([hidden]), .deal-archive:not([hidden]),'
+    + ' .deal-history:not([hidden]), .deal-evidence:not([hidden])');
+  details.open = dealView === 'list' || openDetails.has(deal.id);
+
+  const images = dealImages(deal, post);
   if (images.length) {
+    const photo = row.querySelector('.deal-photo');
+    const thumbnail = photo.querySelector('img');
+    photo.href = title.href;
     const loadNext = () => {
       const url = images.shift();
-      thumbnail.hidden = !url;
+      photo.hidden = !url;
+      row.classList.toggle('has-photo', Boolean(url));
       if (url) thumbnail.src = url;
     };
-    thumbnail.addEventListener('error', loadNext);
+    thumbnail.addEventListener('error', () => {
+      failedPhotos.add(thumbnail.getAttribute('src'));
+      loadNext();
+      if (dealView === 'photos' && photo.hidden && row.isConnected) {
+        row.hidden = true;
+        if (!photoRedraw) {
+          photoRedraw = requestAnimationFrame(() => {
+            photoRedraw = 0;
+            renderFeed();
+          });
+        }
+      }
+    });
     loadNext();
   }
   return row;
@@ -751,7 +784,7 @@ function tossGroups() {
 
 function matchingDeals() {
   const needle = normalizeKeyword(search.value);
-  const preference = CATEGORIES[category.value];
+  const preference = CATEGORIES[categoryFilter];
   const visible = [...(snapshot.browseDeals ?? snapshot.deals), ...tossGroups()].map(deal => ({
     ...deal,
     posts: deal.posts.filter(post => (!hideEnded.checked || !isMarkedEnded(post))
@@ -764,16 +797,24 @@ function matchingDeals() {
     && (!preference || deal.posts.some(post => preference.test(post.title))));
 }
 
-function updateFilterCounts(matching = matchingDeals(),
+function dealsInView(matching) {
+  return dealView === 'photos' ? matching.filter(deal => dealImages(deal).length) : matching;
+}
+
+function updateFilterCounts(matching = dealsInView(matchingDeals()),
   watchedTerms = tracking.keywords.map(rule => normalizeKeyword(rule.label)).filter(Boolean)) {
   for (const button of filters) {
     button.setAttribute('aria-pressed', String(sourceFilter === button.dataset.filter));
     const count = matching.filter(deal => matchesFilter(deal, button.dataset.filter, watchedTerms)).length;
     button.querySelector('.count').textContent = String(count);
   }
+  const selected = filters.find(button => button.dataset.filter === sourceFilter);
+  const sourceLabel = byId('active-feed-source');
+  sourceLabel.textContent = selected?.firstChild.textContent.trim() ?? '';
+  sourceLabel.hidden = sourceFilter === 'all';
 }
 
-function mixRecommendedDeals(ordered) {
+function mixSources(ordered) {
   const community = [];
   const toss = [];
   for (const deal of ordered) {
@@ -793,38 +834,58 @@ function renderFeed() {
   const needle = normalizeKeyword(search.value);
   const watchedTerms = tracking.keywords.map(rule => normalizeKeyword(rule.label)).filter(Boolean);
   const matching = matchingDeals();
-  const ordered = matching.filter(deal => matchesFilter(deal, sourceFilter, watchedTerms))
+  const inView = dealsInView(matching);
+  const ordered = inView.filter(deal => matchesFilter(deal, sourceFilter, watchedTerms))
     .sort((left, right) => Date.parse(displayedPost(right).postedAt) - Date.parse(displayedPost(left).postedAt));
-  const filtered = sourceFilter === 'recommended' ? mixRecommendedDeals(ordered) : ordered;
-  updateFilterCounts(matching, watchedTerms);
+  const filtered = sourceFilter === 'recommended' || sourceFilter === 'all' ? mixSources(ordered) : ordered;
+  const noPhotos = dealView === 'photos' && filtered.length === 0
+    && matching.some(deal => matchesFilter(deal, sourceFilter, watchedTerms));
+  updateFilterCounts(inView, watchedTerms);
 
-  const description = '핫딜 ' + filtered.length + '건';
+  const openDetails = new Set(dealView === 'photos' && feedList.dataset.view === 'photos'
+    ? Array.from(feedList.querySelectorAll('.deal-details[open]'), details => details.closest('.deal').dataset.dealId)
+    : []);
+  feedList.dataset.view = dealView;
+  for (const button of dealViews) button.setAttribute('aria-pressed', String(button.dataset.dealView === dealView));
+
+  const description = (dealView === 'photos' ? '사진이 있는 핫딜 ' : '핫딜 ') + filtered.length + '건';
   const results = byId('results-count');
   if (results.textContent !== description) results.textContent = description;
   const shown = filtered.slice(0, limit);
   if (tossAffiliateFeed) tossAffiliateFeed.hidden = !shown.some(deal => displayedPost(deal).source === 'toss');
   feedList.hidden = filtered.length === 0;
   emptyFeed.hidden = filtered.length > 0;
-  if (filtered.length) {
-    feedList.replaceChildren(...shown.map(dealRow));
-  } else if (sourceFilter === 'toss' && snapshot.tossDeals?.unavailable && !snapshot.tossDeals.deals.length) {
-    emptyFeed.textContent = '딜바고 하루특가를 불러오지 못했습니다.';
-  } else if (sourceFilter === 'toss' && !snapshot.tossDeals?.checkedAt && !apiError) {
-    emptyFeed.textContent = '딜바고 하루특가를 확인하는 중입니다.';
-  } else if (needle) {
-    emptyFeed.textContent = '검색 조건에 맞는 핫딜이 없습니다.';
-  } else if (sourceFilter === 'watching' && !watchedTerms.length) {
-    emptyFeed.textContent = '알림 키워드를 등록하면 여기에 해당 핫딜이 표시됩니다.';
-  } else if (sourceFilter === 'recommended' && snapshot.checkedAt) {
-    emptyFeed.textContent = '현재 추천 기준을 충족한 핫딜이 없습니다.';
-  } else if (!snapshot.checkedAt && !snapshot.error && !apiError) {
-    emptyFeed.textContent = '첫 목록을 불러오는 중입니다.';
-  } else if (!snapshot.checkedAt) {
-    emptyFeed.textContent = '핫딜을 불러오지 못했습니다. 잠시 후 새로고침해 주세요.';
-  } else {
-    emptyFeed.textContent = '이 필터에 해당하는 핫딜이 없습니다.';
+  emptyShowList.hidden = !noPhotos;
+  feedList.replaceChildren(...shown.map(deal => dealRow(deal, openDetails)));
+  if (!filtered.length) {
+    if (noPhotos) {
+      emptyMessage.textContent = '이 조건에서 사진을 확인한 핫딜이 없어요.';
+    } else if (sourceFilter === 'toss' && snapshot.tossDeals?.unavailable && !snapshot.tossDeals.deals.length) {
+      emptyMessage.textContent = '딜바고 하루특가를 불러오지 못했습니다.';
+    } else if (sourceFilter === 'toss' && !snapshot.tossDeals?.checkedAt && !apiError) {
+      emptyMessage.textContent = '딜바고 하루특가를 확인하는 중입니다.';
+    } else if (needle) {
+      emptyMessage.textContent = '검색 조건에 맞는 핫딜이 없습니다.';
+    } else if (sourceFilter === 'watching' && !watchedTerms.length) {
+      emptyMessage.textContent = '알림 키워드를 등록하면 여기에 해당 핫딜이 표시됩니다.';
+    } else if (sourceFilter === 'recommended' && snapshot.checkedAt) {
+      emptyMessage.textContent = '현재 추천 기준을 충족한 핫딜이 없습니다.';
+    } else if (!snapshot.checkedAt && !snapshot.error && !apiError) {
+      emptyMessage.textContent = '첫 목록을 불러오는 중입니다.';
+    } else if (!snapshot.checkedAt) {
+      emptyMessage.textContent = '핫딜을 불러오지 못했습니다. 잠시 후 새로고침해 주세요.';
+    } else {
+      emptyMessage.textContent = '이 필터에 해당하는 핫딜이 없습니다.';
+    }
   }
   byId('more').hidden = filtered.length <= limit;
+}
+
+function selectDealView(view) {
+  if (dealView === view) return;
+  dealView = view;
+  limit = PAGE_SIZE;
+  renderFeed();
 }
 
 function renderStatus(manual = false) {
@@ -1025,12 +1086,25 @@ search.addEventListener('input', () => {
   limit = PAGE_SIZE;
   renderFeed();
 });
-for (const control of [hideEnded, hideEvents, hideHousehold, category]) {
+for (const control of [hideEnded, hideEvents, hideHousehold]) {
   control.addEventListener('change', () => {
     limit = PAGE_SIZE;
     renderFeed();
   });
 }
+for (const button of categories) {
+  button.addEventListener('click', () => {
+    categoryFilter = button.dataset.category;
+    for (const category of categories) category.setAttribute('aria-pressed', String(category === button));
+    limit = PAGE_SIZE;
+    renderFeed();
+  });
+}
+for (const button of dealViews) button.addEventListener('click', () => selectDealView(button.dataset.dealView));
+emptyShowList.addEventListener('click', () => {
+  selectDealView('list');
+  dealViews.find(button => button.dataset.dealView === 'list').focus();
+});
 for (const button of filters) {
   button.addEventListener('click', () => {
     sourceFilter = button.dataset.filter;

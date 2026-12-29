@@ -3,62 +3,68 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f2f5f4">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="퀘이사존 등 여섯 커뮤니티의 핫딜을 모아 보는 핫딜 레이더">
   <title>핫딜 레이더</title>
-  <link rel="stylesheet" href="/styles.css?v=toss-sharelink" th:href="@{/styles.css(v='toss-sharelink')}">
-  <script type="module" src="/app.mjs?v=mixed-recommendations" th:src="@{/app.mjs(v='mixed-recommendations')}"></script>
+  <link rel="stylesheet" href="/styles.css?v=10" th:href="@{/styles.css(v='10')}">
+  <script type="module" src="/app.mjs?v=photo-community" th:src="@{/app.mjs(v='photo-community')}"></script>
 </head>
-<body th:attr="data-public-view=${publicView}">
-  <header class="topbar">
+<body class="hotdeal-surface" th:attr="data-public-view=${publicView}">
+  <header class="topbar hotdeal-topbar">
     <div class="shell topbar-inner">
-      <a class="brand" href="/" aria-label="핫딜 레이더 홈">
-        <span class="brand-mark" aria-hidden="true"><i></i></span>
-        <span>핫딜 레이더</span>
-      </a>
+      <div class="catalog-navigation">
+        <a class="brand" href="/" aria-label="핫딜 레이더 홈">
+          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <span>핫딜 레이더</span>
+        </a>
+        <nav class="site-tabs" aria-label="서비스">
+          <a href="/" th:href="@{/}" aria-current="page">핫딜</a>
+          <a href="/used" th:href="@{/used}" th:if="${usedTabAvailable == true}">중고</a>
+        </nav>
+      </div>
       <div class="top-actions">
-        <a class="mobile-alert-link" href="#keyword-title" th:unless="${publicView}">알림 설정</a>
-        <span class="status" id="sync-status" data-state="waiting">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="sync-label">첫 목록 확인 중</span>
-        </span>
+        <a class="hotdeal-alert-link" href="#keyword-title" th:unless="${publicView}">알림 설정</a>
         <button class="button refresh" id="refresh" type="button" th:unless="${publicView}">
           <span class="refresh-icon" aria-hidden="true"></span><span id="refresh-label">새로고침</span>
         </button>
       </div>
     </div>
-    <nav class="shell site-tabs" aria-label="서비스">
-      <a href="/" th:href="@{/}" aria-current="page">핫딜</a>
-      <a href="/used" th:href="@{/used}" th:if="${usedTabAvailable == true}">중고</a>
-    </nav>
   </header>
 
-  <main class="shell">
-    <section class="hero" aria-labelledby="page-title">
-      <div class="hero-copy">
-        <h1 id="page-title">새로 올라온 핫딜</h1>
-        <p>퀘이사존 등 여섯 커뮤니티의 새 글을 3분마다 확인합니다.</p>
+  <main class="shell hotdeal-page">
+    <section class="feed" aria-labelledby="page-title">
+      <header class="feed-heading">
+        <div>
+          <h1 id="page-title">핫딜</h1>
+          <p class="status" id="sync-status" data-state="waiting">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="sync-label">첫 목록 확인 중</span>
+          </p>
+        </div>
+        <label class="search" for="search">
+          <span class="search-icon" aria-hidden="true"></span>
+          <input id="search" type="search" autocomplete="off" maxlength="100" placeholder="상품명 또는 쇼핑몰 검색">
+          <span class="sr-only">상품명 또는 쇼핑몰 검색</span>
+        </label>
+      </header>
+      <p class="banner" id="connection-warning" role="status" hidden></p>
+      <div class="browse-bar">
+        <div class="browse-tabs" id="category-filters" role="group" aria-label="품목">
+          <button type="button" data-category="all" aria-pressed="true">전체</button>
+          <button type="button" data-category="tech" aria-pressed="false">전자기기</button>
+          <button type="button" data-category="game" aria-pressed="false">게임</button>
+          <button type="button" data-category="food" aria-pressed="false">식품·음료</button>
+          <button type="button" data-category="fashion" aria-pressed="false">패션</button>
+          <button type="button" data-category="fragrance" aria-pressed="false">향수</button>
+        </div>
+        <div class="browse-tabs browse-modes" id="deal-views" role="group" aria-label="핫딜 보기 방식">
+          <button type="button" data-deal-view="photos" aria-pressed="true">사진 보기</button>
+          <button type="button" data-deal-view="list" aria-pressed="false">전체 목록</button>
+        </div>
       </div>
-      <div class="orbit" aria-hidden="true">
-        <div class="orbit-ring"></div>
-        <div class="orbit-ray"></div>
-        <i></i><b></b>
-      </div>
-    </section>
-
-    <p class="banner" id="connection-warning" role="status" hidden></p>
-
-    <div class="columns">
-      <section class="panel feed" aria-labelledby="feed-title">
+      <details class="feed-refine">
+        <summary>출처·표시 옵션 <span id="active-feed-source" hidden></span></summary>
         <div class="feed-controls">
-          <div class="feed-heading">
-            <h2 id="feed-title">핫딜 목록</h2>
-            <label class="search" for="search">
-              <span class="search-icon" aria-hidden="true"></span>
-              <input id="search" type="search" autocomplete="off" maxlength="100" placeholder="상품명 또는 쇼핑몰 검색">
-              <span class="sr-only">상품명 또는 쇼핑몰 검색</span>
-            </label>
-          </div>
           <div class="filters" id="filters" role="group" aria-label="핫딜 보기">
             <button type="button" data-filter="all" aria-pressed="true">전체 <span class="count">0</span></button>
             <button type="button" data-filter="fmkorea" aria-pressed="false">펨코 <span class="count">0</span></button>
@@ -73,33 +79,26 @@
             <button type="button" data-filter="watching" aria-pressed="false" th:unless="${publicView}">관심 상품 <span class="count">0</span></button>
             <button type="button" data-filter="recommended" aria-pressed="false">반응 좋은 딜 <span class="count">0</span></button>
           </div>
-          <p class="toss-affiliate-note" id="toss-affiliate-feed" th:if="${tossAffiliate}" th:text="${tossAffiliate}" hidden></p>
           <div class="feed-options" role="group" aria-label="핫딜 숨기기">
-            <label>품목
-              <select id="category">
-                <option value="all">전체</option>
-                <option value="tech">전자기기</option>
-                <option value="game">게임</option>
-                <option value="food">식품·음료</option>
-                <option value="fashion">패션</option>
-                <option value="fragrance">향수</option>
-              </select>
-            </label>
             <label><input id="hide-ended" type="checkbox" checked>품절·종료 표시 숨기기</label>
             <label><input id="hide-events" type="checkbox" checked>포인트·응모 이벤트 숨기기</label>
             <label><input id="hide-household" type="checkbox" checked>생활잡화 숨기기</label>
           </div>
         </div>
+      </details>
+      <p class="toss-affiliate-note" id="toss-affiliate-feed" th:if="${tossAffiliate}" th:text="${tossAffiliate}" hidden></p>
+      <p class="sr-only" id="results-count" aria-live="polite"></p>
+      <div class="empty" id="empty-feed">
+        <p id="empty-feed-message">첫 목록을 불러오는 중입니다.</p>
+        <button class="button" id="empty-show-list" type="button" hidden>전체 목록 보기</button>
+      </div>
+      <ol class="deals" id="deals" data-view="photos" hidden></ol>
+      <div class="more" id="more" hidden>
+        <button class="button" id="show-more" type="button">더 보기</button>
+      </div>
+    </section>
 
-        <p class="sr-only" id="results-count" aria-live="polite"></p>
-        <p class="empty" id="empty-feed">첫 목록을 불러오는 중입니다.</p>
-        <ol class="deals" id="deals" hidden></ol>
-        <div class="more" id="more" hidden>
-          <button class="button" id="show-more" type="button">더 보기</button>
-        </div>
-      </section>
-
-      <aside class="sidebar" aria-label="관심 키워드와 알림" th:unless="${publicView}">
+    <aside class="sidebar hotdeal-alerts" aria-label="관심 키워드와 알림" th:unless="${publicView}">
         <section class="panel keyword-panel" aria-labelledby="keyword-title">
           <h2 id="keyword-title" tabindex="-1">알림 키워드</h2>
           <p class="panel-description">등록한 키워드가 새 글 제목에 나오면 알려드려요.</p>
@@ -131,8 +130,7 @@
           </div>
           <ol id="history-list" hidden></ol>
         </section>
-      </aside>
-    </div>
+    </aside>
 
     <footer class="footer">
       <span>데이터 제공 <a href="https://whatdeal.kr/rss.xml" target="_blank" rel="noopener noreferrer">왓딜 RSS</a> · <a href="https://dealbago.com/feed.xml" target="_blank" rel="noopener noreferrer">딜바고 RSS</a><th:block th:unless="${publicView}"> · <a href="https://dealbago.com/toss" target="_blank" rel="noopener noreferrer">딜바고 토스 특가</a></th:block></span>
@@ -142,12 +140,24 @@
 
   <template id="deal-template">
     <li class="deal">
+      <a class="deal-photo" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true" hidden>
+        <img class="deal-thumbnail" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+      </a>
       <div class="deal-copy">
-        <div class="deal-meta">
-          <div class="deal-sources"></div>
-          <span class="deal-market"></span>
-        </div>
         <a class="deal-title" target="_blank" rel="noopener noreferrer"></a>
+        <div class="deal-meta">
+          <span class="deal-market"></span>
+          <div class="deal-sources"></div>
+          <time class="deal-time"></time>
+        </div>
+      </div>
+      <div class="deal-price">
+        <strong></strong>
+        <span class="deal-shipping"></span>
+        <span class="deal-conversion" hidden></span>
+      </div>
+      <details class="deal-details">
+        <summary>가격·상태 정보</summary>
         <div class="deal-offers" hidden>
           <strong>판매처별 등록가</strong>
           <ul></ul>
@@ -161,14 +171,7 @@
           <strong>확인된 과거가 · 배송 포함</strong>
           <ul></ul>
         </div>
-        <img class="deal-thumbnail" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
-      </div>
-      <div class="deal-price">
-        <strong></strong>
-        <span class="deal-shipping"></span>
-        <span class="deal-conversion" hidden></span>
-      </div>
-      <time class="deal-time"></time>
+      </details>
     </li>
   </template>
 

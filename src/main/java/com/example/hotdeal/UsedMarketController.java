@@ -56,6 +56,7 @@ class UsedMarketController {
     @GetMapping("/used")
     String catalog(@RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "") String kind,
                    @RequestParam(defaultValue = "latest") String sort,
+                   @RequestParam(defaultValue = "photos") String view,
                    @RequestAttribute(name = LoopbackFilter.PUBLIC_VIEW, required = false) Boolean publicView, Model model) {
         var trimmed = q.strip();
         var search = trimmed.substring(0, Math.min(trimmed.length(), 100));
@@ -64,6 +65,7 @@ class UsedMarketController {
         model.addAttribute("search", search);
         model.addAttribute("kind", selected);
         model.addAttribute("kinds", kinds);
+        model.addAttribute("catalogView", "compare".equals(view) ? "compare" : "photos");
         var byPrice = "price".equals(sort);
         model.addAttribute("sort", byPrice ? "price" : "latest");
         var localView = !Boolean.TRUE.equals(publicView);

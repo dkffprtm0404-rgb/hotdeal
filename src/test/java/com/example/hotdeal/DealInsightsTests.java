@@ -279,6 +279,16 @@ class DealInsightsTests {
     }
 
     @Test
+    void acceptsTheFmkoreaImageRedirectHostWithoutTrustingLookalikeDomains() {
+        var fmkorea = URI.create("https://www.fmkorea.com/10");
+        var image = "https://ext.fmkorea.org/files/attach/2026/product.webp";
+        var meta = "<meta property=\"og:image\" content=\"%s\">";
+        assertEquals(image, DealEvidence.article(mapper, "fmkorea", fmkorea, meta.formatted(image)).imageUrl());
+        assertNull(DealEvidence.article(mapper, "fmkorea", fmkorea,
+                meta.formatted("https://ext.fmkorea.org.example.test/files/attach/product.webp")).imageUrl());
+    }
+
+    @Test
     void usesClienResizedImageOnlyWhenItMatchesTheOriginalPreview() {
         var clien = URI.create("https://www.clien.net/service/board/jirum/19301301");
         var source = "https://edgio.clien.net/F01/2026/12/19301301/product.jpeg";

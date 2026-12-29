@@ -90,6 +90,9 @@ class HotdealApplicationTests {
         try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
             var page = client.send(request("/").GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, page.statusCode());
+            assertTrue(page.body().contains("id=\"deals\" data-view=\"photos\""));
+            assertTrue(page.body().contains("data-deal-view=\"photos\" aria-pressed=\"true\""));
+            assertTrue(page.body().contains("data-deal-view=\"list\" aria-pressed=\"false\""));
             assertTrue(page.body().contains("아카라이브 단독"));
             assertTrue(page.body().contains("퀘이사존"));
             assertTrue(page.body().contains("교차 게시"));
@@ -103,9 +106,12 @@ class HotdealApplicationTests {
                     .filter(directive -> directive.startsWith("img-src ")).findFirst().orElseThrow()
                     .substring("img-src ".length());
             assertEquals(Set.of("'self'", "https://ac.arca.live/", "https://image.fmkorea.com/files/attach/",
+                    "https://ext.fmkorea.org/files/attach/",
                     "https://img2.quasarzone.com/qb_saleinfo/", "https://img2.quasarzone.com/editor/",
                     "https://i1.ruliweb.com/ori/", "https://i2.ruliweb.com/ori/", "https://i3.ruliweb.com/ori/",
-                    "https://edgio.clien.net/F01/"), Set.of(imageSources.split(" ")));
+                    "https://i1.ruliweb.com/img/", "https://i2.ruliweb.com/img/", "https://i3.ruliweb.com/img/",
+                    "https://edgio.clien.net/F01/", "https://whatdeal.kr/static/thumbcache/",
+                    "https://cdn.dealbago.com/toss/"), Set.of(imageSources.split(" ")));
             assertTrue(policy.contains("default-src 'self';"));
             assertFalse(policy.contains("zariyo.net"));
 
@@ -154,8 +160,8 @@ class HotdealApplicationTests {
         }
         var usedCatalog = exchange("GET", "/used", publicHost, forwarded);
         assertEquals(200, status(usedCatalog));
-        assertTrue(usedCatalog.contains("href=\"/styles.css?v=8\""));
-        assertEquals(200, status(exchange("GET", "/styles.css?v=8", publicHost, forwarded)));
+        assertTrue(usedCatalog.contains("href=\"/styles.css?v=10\""));
+        assertEquals(200, status(exchange("GET", "/styles.css?v=10", publicHost, forwarded)));
         assertFalse(usedCatalog.contains("오늘 신규 매물 동향"));
         var localCatalog = exchange("GET", "/used", "127.0.0.1", "");
         assertEquals(200, status(localCatalog));
@@ -223,14 +229,37 @@ class HotdealApplicationTests {
     }
 
     @Test
+    void switchesUsedCatalogViewWithTheSameSearchCategoryAndSort() throws Exception {
+        var terms = "q=PS5%20Pro&kind=%EA%B2%8C%EC%9E%84%EA%B8%B0&sort=price";
+        var photos = exchange("GET", "/used?" + terms, "127.0.0.1", "");
+        assertEquals(200, status(photos));
+        assertTrue(photos.contains("class=\"used-catalog\" data-view=\"photos\""));
+        assertFalse(photos.contains("class=\"used-catalog-columns\""));
+
+        var comparison = exchange("GET", "/used?" + terms + "&view=compare", "127.0.0.1", "");
+        assertEquals(200, status(comparison));
+        assertTrue(comparison.contains("class=\"used-catalog\" data-view=\"compare\""));
+        assertTrue(comparison.contains("class=\"used-catalog-columns\""));
+        assertTrue(comparison.contains("name=\"view\" value=\"compare\""));
+        assertTrue(comparison.contains("/used?" + terms.replace("&", "&amp;") + "&amp;view=photos"));
+        for (var page : List.of(photos, comparison)) {
+            assertTrue(page.contains("class=\"used-catalog-row\" href=\"/used/ps5-pro\""));
+            assertFalse(page.contains("class=\"used-catalog-row\" href=\"/used/galaxy-z-flip7\""));
+        }
+    }
+
+    @Test
     void showsHotDealTrendsAndBothKindsOfUsedListingLinks() throws Exception {
         var page = exchange("GET", "/used", "127.0.0.1", "");
         assertEquals(200, status(page));
+        var catalog = page.indexOf("id=\"used-catalog-title\"");
+        assertTrue(catalog >= 0 && page.indexOf("id=\"used-insights\"") > catalog);
+        assertTrue(page.contains("class=\"used-catalog-row\" href=\"/used/switch-2\""));
         assertTrue(page.contains("요즘 뜨는 상품"));
         assertTrue(page.contains("왓딜·딜바고 핫딜 게시글 기준"));
-        assertTrue(page.contains("class=\"used-deal-number used-deal-recent\">2건"));
+        assertTrue(page.contains("class=\"used-deal-recent\">2건"));
         assertTrue(page.contains("class=\"used-deal-number used-deal-previous\">1건"));
-        assertTrue(page.contains("class=\"used-deal-number used-deal-change\">+1건"));
+        assertTrue(page.contains("class=\"used-deal-change\">+1건"));
         assertTrue(page.contains("https://arca.live/b/hotdeal/100"));
         assertTrue(page.contains("전기장판 중고 장터 선택"));
         assertTrue(page.contains(DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(UsedMarket.SEOUL)

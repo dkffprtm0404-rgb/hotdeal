@@ -98,7 +98,7 @@ class TossSharelinksTests {
         });
         deals.refresh();
 
-        var configured = new HotdealController(null, null, null, null, deals, clientReturning(issued(PUBLISHER, 101)));
+        var configured = new HotdealController(null, null, null, null, null, deals, clientReturning(issued(PUBLISHER, 101)));
         assertEquals(URI.create("https://toss.im/_m/owned101"),
                 configured.tossPurchase("101", true).getHeaders().getLocation());
         var publicHistory = configured.tossPriceHistory("101", true);
@@ -110,7 +110,7 @@ class TossSharelinksTests {
         var inactive = new TossSharelinks("", "", "", CLOCK, MAPPER, (address, limit, type, auth, body) -> {
             throw new AssertionError("Unexpected link issuance");
         });
-        var withoutOwnLinks = new HotdealController(null, null, null, null, deals, inactive);
+        var withoutOwnLinks = new HotdealController(null, null, null, null, null, deals, inactive);
         assertEquals(503, withoutOwnLinks.tossPurchase("101", true).getStatusCode().value());
     }
 
@@ -121,7 +121,7 @@ class TossSharelinksTests {
 
     private static HotdealController controller(TossSharelinks sharelinks, DealEvidence.PageReader pages) {
         var deals = new DealbagoTossDeals(CLOCK, MAPPER, false, pages);
-        return new HotdealController(null, null, null, null, deals, sharelinks);
+        return new HotdealController(null, null, null, null, null, deals, sharelinks);
     }
 
     private static PublicPage.Response token() {

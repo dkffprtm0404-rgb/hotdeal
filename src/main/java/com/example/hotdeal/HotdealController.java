@@ -35,15 +35,17 @@ class HotdealController {
     private final KeywordService keywords;
     private final DealPrices prices;
     private final DealEvidence evidence;
+    private final WhatDealImages images;
     private final DealbagoTossDeals tossDeals;
     private final TossSharelinks tossSharelinks;
 
     HotdealController(RadarService radar, KeywordService keywords, DealPrices prices, DealEvidence evidence,
-                      DealbagoTossDeals tossDeals, TossSharelinks tossSharelinks) {
+                      WhatDealImages images, DealbagoTossDeals tossDeals, TossSharelinks tossSharelinks) {
         this.radar = radar;
         this.keywords = keywords;
         this.prices = prices;
         this.evidence = evidence;
+        this.images = images;
         this.tossDeals = tossDeals;
         this.tossSharelinks = tossSharelinks;
     }
@@ -71,10 +73,15 @@ class HotdealController {
 
     private Dashboard dashboard(boolean publicView) {
         var status = radar.status();
+        var toss = tossDeals.view();
+        var results = evidence.view(status.deals(), images.view());
+        for (var deal : toss.deals()) {
+            if (deal.imageUrl() != null) results.put(deal.id(), DealEvidence.withImage(null, deal.imageUrl()));
+        }
         return new Dashboard(status.deals(), status.browseDeals(), status.checkedAt(), status.error(), status.cacheError(),
                 status.checking(), status.nextCheckAt(), publicView ? null : status.nextManualAt(),
                 publicView ? new KeywordService.Settings(0, List.of()) : keywords.view(),
-                prices.view(status.deals()), evidence.view(status.deals()), tossDeals.view());
+                prices.view(status.deals()), results, toss);
     }
 
     @GetMapping("/api/toss/{productId}/purchase")
@@ -133,7 +140,8 @@ class HotdealController {
         var post = radar.post(id);
         if (post == null) return ResponseEntity.notFound().build();
         var result = evidence.inspect(post, true);
-        return result == null ? ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build() : ResponseEntity.ok(result);
+        return result == null ? ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build()
+                : ResponseEntity.ok(DealEvidence.withImage(result, images.view().get(id)));
     }
 
     @PostMapping("/api/refresh")

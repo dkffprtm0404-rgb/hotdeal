@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +39,7 @@ class DealbagoTossDeals {
     private static final Logger LOG = LoggerFactory.getLogger(DealbagoTossDeals.class);
     // The public "more" link expands the same list by 60 cards per page.
     static final URI PAGE = URI.create("https://dealbago.com/toss?page=3");
+    static final String IMAGE_ROOT = "https://cdn.dealbago.com/toss/";
     private static final String PRODUCT_URL = "https://dealbago.com/toss/";
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final int PAGE_BYTES = 2_097_152;
@@ -53,6 +55,10 @@ class DealbagoTossDeals {
     private static final Pattern HEADING = Pattern.compile("<h1\\b[^>]*>\\s*토스 특가\\s*</h1>");
     private static final Pattern CARD = Pattern.compile(
             "(?is)<a\\b[^<>]*\\shref=\"/toss/(\\d{1,16})\"[^<>]*>(.*?)</a>");
+    private static final Pattern CARD_IMAGE = Pattern.compile(
+            "(?i)<img\\b[^>]*?\\ssrc\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')");
+    private static final Pattern IMAGE_URL = Pattern.compile(
+            "https://cdn\\.dealbago\\.com/toss/[a-z0-9_./-]+\\.(?:avif|jpe?g|png|webp)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DAILY = Pattern.compile("<span\\b[^>]*>\\s*하루특가\\s*</span>");
     private static final Pattern TITLE = Pattern.compile("<(?:h3|p)\\b[^>]*>([^<]+)</(?:h3|p)>");
     private static final Pattern PRICE = Pattern.compile(">\\s*([1-9]\\d{0,2}(?:,\\d{3})+|[1-9]\\d*)원\\s*</span>");
@@ -83,9 +89,14 @@ class DealbagoTossDeals {
 
     record Reviews(Double rating, int count, boolean recommended) {}
 
-    record Deal(String id, String url, String title, String price, Instant endsAt, Instant detectedAt, Reviews reviews) {
+    record Deal(String id, String url, String title, String price, Instant endsAt, Instant detectedAt, Reviews reviews,
+                @JsonIgnore String imageUrl) {
         Deal withReviews(Reviews summary) {
-            return new Deal(id, url, title, price, endsAt, detectedAt, summary);
+            return new Deal(id, url, title, price, endsAt, detectedAt, summary, imageUrl);
+        }
+
+        Deal withImage(String image) {
+            return new Deal(id, url, title, price, endsAt, detectedAt, reviews, image);
         }
     }
 
@@ -373,12 +384,27 @@ class DealbagoTossDeals {
             var reviewCount = CARD_REVIEW_COUNT.matcher(card);
             var summary = reviewCount.find() ? reviews(null, reviewCount.group(1)) : null;
             var deal = new Deal(id, PRODUCT_URL + productId, name, price.group(1) + "원",
-                    endsAt, seen.getOrDefault(id, now), summary);
-            deals.merge(id, deal, (first, duplicate) ->
-                    first.reviews() == null && duplicate.reviews() != null ? first.withReviews(duplicate.reviews()) : first);
+                    endsAt, seen.getOrDefault(id, now), summary, cardImage(card));
+            deals.merge(id, deal, (first, duplicate) -> {
+                var combined = first.reviews() == null && duplicate.reviews() != null
+                        ? first.withReviews(duplicate.reviews()) : first;
+                return combined.imageUrl() == null && duplicate.imageUrl() != null
+                        ? combined.withImage(duplicate.imageUrl()) : combined;
+            });
         }
         if (foundDaily && !foundComplete) throw new IOException("하루특가 상품의 가격이나 종료 시각을 읽을 수 없습니다.");
         return List.copyOf(deals.values());
+    }
+
+    private static String cardImage(String card) {
+        var image = CARD_IMAGE.matcher(card);
+        while (image.find()) {
+            var value = HtmlUtils.htmlUnescape(image.group(1) != null ? image.group(1) : image.group(2)).strip();
+            if (!IMAGE_URL.matcher(value).matches()) continue;
+            var address = URI.create(value);
+            if (address.normalize().equals(address)) return value;
+        }
+        return null;
     }
 
     private static String readPageData(String html, JsonMapper mapper) {
