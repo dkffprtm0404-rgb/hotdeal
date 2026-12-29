@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#f7f7f4">
   <meta name="description" content="퀘이사존 등 여섯 커뮤니티의 핫딜을 모아 보는 핫딜 레이더">
   <title>핫딜 레이더</title>
-  <link rel="stylesheet" href="/styles.css?v=10" th:href="@{/styles.css(v='10')}">
+  <link rel="icon" type="image/svg+xml" href="/brand-mark.svg" th:href="@{/brand-mark.svg}">
+  <link rel="stylesheet" href="/styles.css?v=brand-2" th:href="@{/styles.css(v='brand-2')}">
   <script type="module" src="/app.mjs?v=photo-community" th:src="@{/app.mjs(v='photo-community')}"></script>
 </head>
 <body class="hotdeal-surface" th:attr="data-public-view=${publicView}">
@@ -14,7 +15,7 @@
     <div class="shell topbar-inner">
       <div class="catalog-navigation">
         <a class="brand" href="/" aria-label="핫딜 레이더 홈">
-          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <img class="brand-mark" src="/brand-mark.svg" th:src="@{/brand-mark.svg}" alt="" aria-hidden="true">
           <span>핫딜 레이더</span>
         </a>
         <nav class="site-tabs" aria-label="서비스">
@@ -125,7 +126,6 @@
           </div>
           <p class="toss-affiliate-note" id="toss-affiliate-alerts" th:if="${tossAffiliate}" th:text="${tossAffiliate}" hidden></p>
           <div class="empty-history" id="empty-history">
-            <span class="list-icon" aria-hidden="true"><i></i><i></i><i></i></span>
             <p>아직 새 알림이 없습니다.</p>
           </div>
           <ol id="history-list" hidden></ol>

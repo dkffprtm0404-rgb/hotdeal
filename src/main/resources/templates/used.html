@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" th:content="${product == null ? '#ffffff' : '#f2f5f4'}" content="#f2f5f4">
+  <meta name="theme-color" content="#f7f7f4">
   <title th:text="${product == null ? '중고 상품 · 핫딜 레이더' : product.name + ' 중고 매물 · 핫딜 레이더'}">중고 상품 · 핫딜 레이더</title>
-  <link rel="stylesheet" th:href="@{/styles.css(v='10')}">
+  <link rel="icon" type="image/svg+xml" href="/brand-mark.svg" th:href="@{/brand-mark.svg}">
+  <link rel="stylesheet" th:href="@{/styles.css(v='brand-2')}">
   <script type="module" th:if="${refreshMillis != null && refreshMillis > 0}" th:src="@{/used.mjs}"></script>
 </head>
 <body class="used-surface" th:classappend="${product == null ? 'used-catalog-surface' : ''}">
@@ -13,7 +14,7 @@
     <div class="shell topbar-inner">
       <div class="catalog-navigation">
         <a class="brand" th:href="@{/}" aria-label="핫딜 레이더 홈">
-          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <img class="brand-mark" src="/brand-mark.svg" th:src="@{/brand-mark.svg}" alt="" aria-hidden="true">
           <span>핫딜 레이더</span>
         </a>
         <nav class="site-tabs" aria-label="서비스">

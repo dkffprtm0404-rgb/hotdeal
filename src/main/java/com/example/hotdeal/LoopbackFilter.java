@@ -17,7 +17,8 @@ class LoopbackFilter extends OncePerRequestFilter {
 
     static final String PUBLIC_VIEW = "publicView";
     private static final Set<String> PUBLIC_ROUTES =
-            Set.of("/", "/used", "/api/deals", "/app.mjs", "/alerts.mjs", "/used.mjs", "/styles.css", "/favicon.ico");
+            Set.of("/", "/used", "/api/deals", "/app.mjs", "/alerts.mjs", "/used.mjs", "/styles.css",
+                    "/favicon.ico", "/brand-mark.svg");
     private static final Pattern TOSS_DEAL_ROUTE = Pattern.compile("/api/toss/[0-9]{1,16}/(?:history|purchase)");
     private static final String USED_DETAIL = "/used/";
     private static final String USED_MEDIA = "/used-media/";

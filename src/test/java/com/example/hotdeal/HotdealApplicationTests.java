@@ -100,6 +100,8 @@ class HotdealApplicationTests {
             assertTrue(page.body().contains("생활잡화 숨기기"));
             assertTrue(page.body().contains("상태·댓글 확인"));
             assertTrue(page.body().contains("href=\"/used\""));
+            assertTrue(page.body().contains("class=\"brand-mark\" src=\"/brand-mark.svg\""));
+            assertTrue(page.body().contains("rel=\"icon\" type=\"image/svg+xml\" href=\"/brand-mark.svg\""));
             assertFalse(page.body().contains("중고 매물"));
             var policy = page.headers().firstValue("Content-Security-Policy").orElseThrow();
             var imageSources = Arrays.stream(policy.split(";")).map(String::strip)
@@ -118,6 +120,11 @@ class HotdealApplicationTests {
             var browserModule = client.send(request("/app.mjs").GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, browserModule.statusCode());
             assertTrue(browserModule.headers().firstValue("Content-Type").orElse("").contains("javascript"));
+
+            var logo = client.send(request("/brand-mark.svg").GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, logo.statusCode());
+            assertTrue(logo.headers().firstValue("Content-Type").orElse("").contains("image/svg+xml"));
+            assertTrue(logo.body().contains("<svg"));
 
             var keyword = request("/api/keywords").header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString("""
@@ -155,13 +162,17 @@ class HotdealApplicationTests {
         assertFalse(homepage.contains("id=\"keyword-form\""));
         assertFalse(homepage.contains("id=\"refresh\""));
         assertFalse(homepage.contains("class=\"deal-check\""));
-        for (var path : Set.of("/app.mjs", "/alerts.mjs", "/used.mjs", "/styles.css")) {
+        for (var path : Set.of("/app.mjs", "/alerts.mjs", "/used.mjs", "/styles.css", "/brand-mark.svg")) {
             assertEquals(200, status(exchange("GET", path, publicHost, forwarded)));
         }
+        assertEquals(200, status(exchange("HEAD", "/brand-mark.svg", publicHost, forwarded)));
+        assertEquals(403, status(exchange("POST", "/brand-mark.svg", publicHost, forwarded)));
         var usedCatalog = exchange("GET", "/used", publicHost, forwarded);
         assertEquals(200, status(usedCatalog));
-        assertTrue(usedCatalog.contains("href=\"/styles.css?v=10\""));
-        assertEquals(200, status(exchange("GET", "/styles.css?v=10", publicHost, forwarded)));
+        assertTrue(usedCatalog.contains("href=\"/styles.css?v=brand-2\""));
+        assertEquals(200, status(exchange("GET", "/styles.css?v=brand-2", publicHost, forwarded)));
+        assertTrue(usedCatalog.contains("class=\"brand-mark\" src=\"/brand-mark.svg\""));
+        assertTrue(usedCatalog.contains("rel=\"icon\" type=\"image/svg+xml\" href=\"/brand-mark.svg\""));
         assertFalse(usedCatalog.contains("오늘 신규 매물 동향"));
         var localCatalog = exchange("GET", "/used", "127.0.0.1", "");
         assertEquals(200, status(localCatalog));
@@ -179,6 +190,7 @@ class HotdealApplicationTests {
         assertEquals(403, status(exchange("POST", "/used-media/ps5-pro.jpg", publicHost, forwarded)));
         var usedDetail = exchange("GET", "/used/ps5-pro", publicHost, forwarded);
         assertEquals(200, status(usedDetail));
+        assertTrue(usedDetail.contains("class=\"brand-mark\" src=\"/brand-mark.svg\""));
         assertTrue(usedDetail.contains("중고 매물"));
         assertTrue(usedDetail.contains("1,298,000원"));
         assertTrue(usedDetail.contains("period=24h#used-listings"));
